@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import ttk
 import webbrowser
 
-from . import __version__, devices
+from . import __version__, devices, update
 from .analysis import Listener
 from .engine import Engine
 from .mixer import EFFECTS
@@ -24,6 +24,7 @@ class App:
         self.cfg = Settings.load()
         self.media_factory, self.io_factory = media_factory, io_factory
         self.listener = listener
+        self.updater = update.Updater()
         self.engine = self.io = self.media = None
         self.loading = ""
         self.problem = ""
@@ -163,6 +164,9 @@ class App:
 
     # -- display --------------------------------------------------------------------------------
     def _refresh(self):
+        if self.updater.state == "ready" and self.updater.install():
+            self.close()  # the Patch is waiting for this
+            return
         if self.ready.is_set():
             self.ready.clear()
             self.start()
@@ -289,7 +293,42 @@ class App:
                        ).pack(side="left", padx=8)
         ttk.Label(f, text="Saving starts the head start again.", style="Dim.TLabel"
                   ).pack(anchor="w", pady=(10, 0))
+        self._updates(f)
         return w
+
+    def _updates(self, f):
+        """The part of Settings that gets new versions from GitHub."""
+        u = self.updater
+        ttk.Label(f, text="Updates").pack(anchor="w", pady=(14, 2))
+        text = ttk.Label(f, style="Dim.TLabel", wraplength=340, justify="left")
+        text.pack(anchor="w")
+        row = ttk.Frame(f)
+        row.pack(anchor="w", pady=(6, 0))
+
+        def act():
+            if u.state == "available":
+                u.download()
+            else:
+                u.check()
+        button = ttk.Button(row, command=act)
+        page = ttk.Button(row, text="Download page", command=lambda: webbrowser.open(update.PAGE))
+
+        def show():
+            can = u.state != "available" or update.installed()
+            text["text"] = u.text or f"This is Segue {__version__}."
+            if u.state == "available":
+                text["text"] += " Segue closes, updates and opens again. Your settings are kept." \
+                    if can else " This copy runs from the source, so it cannot update itself."
+            button["text"] = {"available": "Update now", "failed": "Try again"}.get(
+                u.state, "Check for updates")
+            button.state(["disabled" if u.state in ("busy", "ready") or not can else "!disabled"])
+            button.pack(side="left")
+            if u.state in ("available", "failed"):
+                page.pack(side="left", padx=8)
+            else:
+                page.pack_forget()
+            f.after(150, show)
+        show()
 
 
 def main():

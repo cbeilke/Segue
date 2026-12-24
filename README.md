@@ -1,4 +1,4 @@
-# Segue a0.4 (alpha 4)
+# Segue a0.5 (alpha 5)
 
 DJ-style transitions for the Apple Music app on Windows. Segue sits between Apple Music and
 your speakers. It listens about a minute ahead of you, works out where each song ends and the next
@@ -6,8 +6,10 @@ begins, splits both into drums, bass, vocals and the rest, and mixes them. Every
 
 ## Set up (once)
 
-1. Run **Segue-a0.4-Setup.exe**. It needs no administrator rights. Windows may say it does not
-   recognise the app, because the installer is not signed: choose *More info*, then *Run anyway*.
+1. Download **Segue-a0.5-Setup.exe** from
+   [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
+   rights. Windows may say it does not recognise the app, because the installer is not signed:
+   choose *More info*, then *Run anyway*.
 2. Install **VB-CABLE** (free) from https://vb-audio.com/Cable/ and restart the PC. It is a virtual
    sound device that carries Apple Music's sound to Segue and keeps it out of your speakers.
 3. If Windows switched your default output to "CABLE Input", switch it back to your speakers.
@@ -17,14 +19,17 @@ begins, splits both into drums, bass, vocals and the rest, and mixes them. Every
 6. Open **Segue** from the Start menu. If something is wrong, **Check Segue setup** in the Start
    menu tests each part and says what to fix.
 
-**Coming from a0.1 or a0.2?** Install a0.4, check that it works, then delete the old Segue folder.
-Your settings carry over. Do not run the old Uninstall.bat: it would delete those settings.
+**Coming from a0.1 or a0.2?** Install the new Setup, check that it works, then delete the old Segue
+folder. Your settings carry over. Do not run the old Uninstall.bat: it would delete those settings.
 
 ## Update and remove
 
-- **Update**: close Segue and run the new Setup or Patch. Both keep your settings. A Patch is small
-  and only works where Segue is installed. If new packages cannot be downloaded, the old version
-  stays.
+- **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
+  *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
+  settings are kept. If new packages cannot be downloaded, the old version stays.
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.5-Patch.exe** from
+  [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
+  installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set Apple Music's
   output device back to Default, or it stays silent.
 
@@ -77,11 +82,16 @@ again. When there is no time to split two songs, Segue still uses the effects, o
 - **Longest blend**: 6 to 32 seconds. If you saved settings in a0.1, yours is still 16.
 - **Split songs into parts**: uses the Demucs model, an 84 MB download the first time Segue opens.
 - **Effects Segue may use**: untick any that you do not like.
+- **Updates**: Segue contacts GitHub only when you press *Check for updates*.
 
 Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a0.5**: updates from GitHub, in Settings. *Mix to next* no longer gets stuck when it is pressed
+  during a transition; interludes under 20 seconds are kept; saving settings no longer uses up more
+  memory each time; a sound device that does not start is reported; no more errors in the log when
+  Segue is opened before any music has played.
 - **a0.4**: four beat-matched styles and four effects for songs with different tempos, in place of
   crossfades; reverb, echo, filters, loops, tape stop, pitch and tempo changes; songs split into
   four parts; each effect can be switched off; the window shows whether the graphics card is used,
@@ -98,7 +108,8 @@ Log: `%APPDATA%\Segue\segue.log`
 `segue/engine.py` has no Windows or audio-device code. `python -m pytest` runs it on synthetic
 songs. `tests/live_linux.py` runs the whole app in real time on Linux with virtual sound devices.
 `tools/render.py` renders the change between two songs in every style, to listen to.
-`installer/fetch.sh` and `installer/build.sh` build the Setup and the Patch on Linux or in WSL.
+`installer/fetch.sh` and `installer/build.sh` build the Setup and the Patch, on Linux or in Git Bash
+on Windows.
 `CLAUDE.md` holds the state of the project and its pitfalls.
 Beats: [Beat This!](https://github.com/CPJKU/beat_this). Stems:
 [Demucs](https://github.com/adefossez/demucs).

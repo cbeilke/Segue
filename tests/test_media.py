@@ -117,3 +117,12 @@ def test_never_plays_into_the_cable():
     assert pick_devices(ins, outs, want_out=cable, default_out=cable) == want
     assert pick_devices({"Microphone (USB)": 1}, outs)[0] == ""
     assert not is_cable("Speakers (Realtek)")
+
+
+def test_placeholder_is_not_a_song(f):
+    """Apple Music calls itself "Not Playing", without artist or length, until something plays."""
+    f.update(500, "Not Playing", "", "", PAUSED)
+    f.update(500.2, "Not Playing", "", "", PLAYING)
+    assert not [c for c in f.e.calls if c[0] == "track"]
+    f.update(501, "Upload", "", "", PLAYING, 1, 200)  # a real song can lack an artist
+    assert [c[1] for c in f.e.calls if c[0] == "track"] == ["Upload"]

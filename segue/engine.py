@@ -239,6 +239,8 @@ class Engine:
             if seconds / max(self.listener.stem_speed, 1e-3) > wait - 1:
                 return
             a = max(self.tl.tail, int(t.prev_end - seconds * SR))
+            if t.prev_end - a < SR:
+                return  # nothing worth splitting, and the model fails on empty input
             x = self.tl.get(a, t.prev_end)
         t.stems = a, self.listener.stems(x)
 

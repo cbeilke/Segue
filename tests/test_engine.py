@@ -377,3 +377,21 @@ def test_gapless_album_is_left_alone():
     k = np.flatnonzero(np.abs(x).max(1) > 1e-3)[0]
     m = 120 * SR
     assert np.array_equal(y[i:i + m], x[k:k + m])
+
+
+def test_a_song_with_nothing_before_it():
+    """Splitting the end of the previous song early must cope when there is no previous audio."""
+    lengths = []
+
+    def stems(x, model=None):
+        lengths.append(len(x) / SR)
+        assert len(x), "the stem model fails on empty input"
+        return {k: x / 4 for k in ("drums", "bass", "vocals", "other")}
+    ears = Listener(use_ai=False)
+    ears.stem_model, ears.stem_speed, ears.stems = "model", 60.0, stems
+    faint = np.full((SR // 2, 2), 5e-4, np.float32)  # audible, so kept, but below any music
+    s = Sim(ears, [(np.concatenate([faint, song(120, 40)[0]]), []), song(118, 40, seed=9)])
+    s.e.track("Placeholder")
+    s.run()
+    assert lengths and min(lengths) >= 1
+    assert s.e.status().now.title == "Song 1"

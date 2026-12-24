@@ -1,13 +1,17 @@
 #!/bin/bash
 # Usage: installer/build.sh PYTHON_DIR UV_EXE OUTPUT_DIR
 # PYTHON_DIR: an unpacked windows-msvc "install_only_stripped" build from python-build-standalone.
-# Needs nsis, gcc-mingw-w64-x86-64 and Pillow (PY selects the Python that has it).
+# Needs nsis, gcc-mingw-w64-x86-64 and Pillow (PY selects the Python that has it). Runs on Linux and
+# in Git Bash on Windows.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 python=$(realpath "$1"); uv=$(realpath "$2"); mkdir -p "$3"; out=$(realpath "$3")
 version=$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$root/segue/__init__.py")
 numeric=$(echo "$version" | sed -E 's/^a([0-9]+)\.([0-9]+)$/\1.\2.0.0/')
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
+if command -v cygpath > /dev/null; then  # Windows programs need Windows paths
+  root=$(cygpath -m "$root"); out=$(cygpath -m "$out"); stage=$(cygpath -m "$stage")
+fi
 mkdir "$stage/segue" "$stage/setup" "$stage/models"
 cp "$root"/segue/*.py "$stage/segue/"
 cp "$root/Segue.pyw" "$stage/"

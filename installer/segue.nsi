@@ -13,6 +13,7 @@ InstallDir "$LOCALAPPDATA\Programs\Segue"
 InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Segue" "InstallLocation"
 SetCompressor /SOLID lzma
 ShowInstDetails show
+Var Updating ; 1 when Segue itself started this with /UPDATE: ask nothing, and open Segue at the end
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Segue"
 VIProductVersion "${NUMERIC}"
 VIAddVersionKey "ProductName" "Segue"
@@ -45,12 +46,15 @@ BrandingText "Segue ${VERSION}"
   !define MUI_FINISHPAGE_LINK_LOCATION "https://vb-audio.com/Cable/"
 !endif
 
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenUpdating
 !insertmacro MUI_PAGE_WELCOME
 !ifndef PATCH
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenUpdating
   !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckFolder
   !insertmacro MUI_PAGE_DIRECTORY
 !endif
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenUpdating
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -59,10 +63,17 @@ BrandingText "Segue ${VERSION}"
 ; Python files cannot be replaced while the app runs. The app holds this mutex while it is open.
 !macro WaitForExit un
 Function ${un}WaitForExit
+  StrCpy $1 0
   again:
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\SegueApp") p .r0'
   ${If} $0 P<> 0
     System::Call 'kernel32::CloseHandle(p r0)'
+    ${If} $Updating = 1 ; Segue is on its way out. Give it 30 seconds before asking
+    ${AndIf} $1 < 120
+      IntOp $1 $1 + 1
+      Sleep 250
+      Goto again
+    ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Segue is open. Close it, then choose Retry." /SD IDCANCEL IDRETRY again
     SetErrorLevel 3
     Quit
@@ -72,7 +83,36 @@ FunctionEnd
 !insertmacro WaitForExit ""
 !insertmacro WaitForExit "un."
 
+Function SkipWhenUpdating
+  ${If} $Updating = 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; Whether or not the update worked: if it did not, the old version is still there.
+Function OpenAfterUpdate
+  ${If} $Updating = 1
+  ${AndIf} ${FileExists} "$INSTDIR\Segue.exe"
+    SetOutPath "$INSTDIR"
+    Exec '"$INSTDIR\Segue.exe"'
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  Call OpenAfterUpdate
+FunctionEnd
+
+Function .onInstFailed
+  Call OpenAfterUpdate
+FunctionEnd
+
 Function .onInit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Updating 1
+  ${EndIf}
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "Segue needs 64-bit Windows." /SD IDOK
     Quit
@@ -156,6 +196,9 @@ Section "Segue"
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${KEY}" "EstimatedSize" "$0"
+  ${If} $Updating = 1
+    SetAutoClose true
+  ${EndIf}
 SectionEnd
 
 Function un.onInit

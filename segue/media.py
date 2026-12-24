@@ -35,6 +35,8 @@ class Follower:
     def update(self, now, title, artist, album, status, position=0.0, end=0.0):
         """position is already extrapolated to `now`; end is 0 when the player does not report it."""
         artist, album = split_artist(artist, album)
+        if not artist and end <= 0:
+            title = ""  # Apple Music's "Not Playing", which is not a song
         if title and (title, artist) != self.song:
             skipped = finished = False  # neither when the time left is not known
             if self.song and self.left_at and self.playing:
