@@ -1,0 +1,293 @@
+"""The window."""
+import logging
+import os
+from pathlib import Path
+import threading
+import tkinter as tk
+from tkinter import ttk
+import webbrowser
+
+from . import __version__, devices
+from .analysis import Listener
+from .engine import Engine
+from .mixer import EFFECTS
+from .media import Follower, MediaSession
+from .settings import Settings
+
+log = logging.getLogger("segue")
+BG, PANEL, TEXT, DIM, ACCENT, WARN = "#16171b", "#202228", "#f2f2f4", "#9a9da8", "#ff5a6e", "#ffb454"
+CABLE_URL = "https://vb-audio.com/Cable/"
+
+
+class App:
+    def __init__(self, media_factory=MediaSession, listener=None, io_factory=devices.AudioIO):
+        self.cfg = Settings.load()
+        self.media_factory, self.io_factory = media_factory, io_factory
+        self.listener = listener
+        self.engine = self.io = self.media = None
+        self.loading = ""
+        self.problem = ""
+        self.ready = threading.Event()  # set by the loader; Tk may only be touched from here
+        self.root = r = tk.Tk()
+        r.title(f"Segue {__version__}")
+        icon = Path(__file__).parents[1] / "Segue.ico"
+        if os.name == "nt" and icon.exists():
+            r.iconbitmap(default=str(icon))
+        r.configure(bg=BG)
+        r.geometry("480x460")
+        r.minsize(440, 440)
+        self._style()
+        self._build()
+        r.protocol("WM_DELETE_WINDOW", self.close)
+        if listener is None:
+            self._load_models()
+        else:
+            self.start()
+        self._refresh()
+
+    def _style(self):
+        s = ttk.Style(self.root)
+        s.theme_use("clam")
+        s.configure(".", background=BG, foreground=TEXT, fieldbackground=PANEL, bordercolor=PANEL,
+                    lightcolor=PANEL, darkcolor=PANEL, font=("Segoe UI", 10))
+        s.configure("Dim.TLabel", foreground=DIM)
+        s.configure("Title.TLabel", font=("Segoe UI Semibold", 17))
+        s.configure("Warn.TLabel", foreground=WARN)
+        s.configure("TButton", background=PANEL, padding=(14, 7), relief="flat")
+        s.map("TButton", background=[("active", "#2c2f37")], foreground=[("disabled", DIM)])
+        s.configure("Accent.TButton", background=ACCENT, foreground="#1a0a0d")
+        s.map("Accent.TButton", background=[("disabled", PANEL), ("active", "#ff7b8b")])
+        s.configure("Lead.Horizontal.TProgressbar", background=ACCENT, troughcolor=PANEL,
+                    thickness=6)
+        s.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", TEXT)])
+        s.configure("TCombobox", arrowcolor=TEXT)
+        s.map("TCheckbutton", background=[("active", BG)])
+        self.root.option_add("*TCombobox*Listbox.background", PANEL)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+
+    def _build(self):
+        f = self.main = ttk.Frame(self.root, padding=22)
+        f.pack(fill="both", expand=True)
+
+        def label(style, **pack):
+            w = ttk.Label(f, style=style, wraplength=430, justify="left")
+            w.pack(anchor="w", **pack)
+            return w
+        self.state = label("Dim.TLabel")
+        self.title = label("Title.TLabel", pady=(10, 0))
+        self.artist = label("Dim.TLabel")
+        self.next = label("TLabel", pady=(16, 0))
+        self.how = label("Dim.TLabel")
+        self.bar = ttk.Progressbar(f, style="Lead.Horizontal.TProgressbar", maximum=1)
+        self.bar.pack(fill="x", pady=(18, 4))
+        self.lead = label("Dim.TLabel")
+        row = ttk.Frame(f)
+        row.pack(anchor="w", pady=(16, 0))
+        self.play = ttk.Button(row, text="Pause", style="Accent.TButton", command=self.toggle)
+        self.play.pack(side="left")
+        self.skip = ttk.Button(row, text="Mix to next", command=self.go_next)
+        self.skip.pack(side="left", padx=8)
+        ttk.Button(row, text="Settings", command=self.settings).pack(side="left")
+        self.hardware = ttk.Label(f, style="Dim.TLabel")
+        self.hardware.pack(side="bottom", anchor="w")
+        self.note = label("Warn.TLabel", pady=(14, 0))
+        self.help = ttk.Frame(f)  # shown only while the virtual cable is missing
+        ttk.Button(self.help, text="Get VB-CABLE", style="Accent.TButton",
+                   command=lambda: webbrowser.open(CABLE_URL)).pack(side="left")
+        ttk.Button(self.help, text="Try again", command=self.start).pack(side="left", padx=8)
+
+    # -- running --------------------------------------------------------------------------------
+    def _load_models(self):
+        def work():
+            def say(t):
+                self.loading = t
+            say("Loading the AI models. The first time, this downloads them.")
+            self.listener = Listener(use_stems=self.cfg.stems).load(lambda t: say(t + "..."))
+            self.loading = ""
+            self.ready.set()
+            self.listener.load_stems()
+        threading.Thread(target=work, daemon=True, name="models").start()
+
+    def start(self):
+        self.stop()
+        self.problem = ""
+        try:
+            ins, outs = devices.list_devices()
+            source, speakers = devices.pick_devices(ins, outs, self.cfg.source, self.cfg.speakers,
+                                                    devices.default_output())
+            if not source:
+                self.problem = "cable"
+                return
+            if not speakers:
+                self.problem = "No speakers or headphones were found."
+                return
+            self.engine = Engine(self.listener, self.cfg.lead, self.cfg.max_blend,
+                                 on_need_next=lambda: self.media.next(),
+                                 on_filled=lambda: self.media.pause(),
+                                 effects=tuple(k for k in EFFECTS if k not in self.cfg.off))
+            self.media = self.media_factory(Follower(self.engine))
+            self.io = self.io_factory(self.engine, ins[source], outs[speakers])
+            self.media.start()
+            self.io.start()
+            log.info("listening to %s, playing to %s", source, speakers)
+        except Exception as e:
+            log.exception("could not start audio")
+            self.problem = f"Audio could not start: {e}"
+
+    def stop(self):
+        if self.io:
+            self.io.stop()
+        self.io = None
+
+    def toggle(self):
+        if not self.io:
+            return
+        if self.engine.paused:
+            over = self.engine.ended  # the queue has run out; only the stored audio is left
+            self.engine.resume(keep_ended=True)
+            if not over:
+                self.media.play()
+        else:
+            self.engine.hold()
+
+    def go_next(self):
+        if self.io:
+            self.engine.next()
+
+    def close(self):
+        self.stop()
+        self.root.destroy()
+
+    # -- display --------------------------------------------------------------------------------
+    def _refresh(self):
+        if self.ready.is_set():
+            self.ready.clear()
+            self.start()
+        self._show()
+        self.root.after(150, self._refresh)
+
+    def _show(self):
+        on = self.io is not None
+        L = self.listener
+        if L is not None and L.hardware and not self.loading:
+            split = f", splits songs {L.stem_speed:.0f}x faster than they play" \
+                if L.stem_model is not None and L.stem_speed >= 2 else ""
+            self.hardware["text"] = f"AI runs on {L.hardware}{split}"
+        if self.problem and not self.loading and not on:
+            self.help.pack(anchor="w", pady=(4, 0))
+        else:
+            self.help.pack_forget()
+        for b in (self.play, self.skip):
+            b.state(["!disabled" if on else "disabled"])
+        if self.loading or not on:
+            self.bar["value"] = 0
+            self.next["text"] = self.how["text"] = self.lead["text"] = self.artist["text"] = ""
+            self.state["text"] = "Starting" if self.loading else "Not running"
+            self.title["text"] = "Getting ready" if self.loading else "Setup needed"
+            self.artist["text"] = self.loading
+            if self.problem == "cable":
+                self.artist["text"] = (
+                    "Segue needs a virtual audio cable so that Apple Music's sound reaches it "
+                    "and not your speakers. Install VB-CABLE (free) and restart the PC. Then, in "
+                    "Windows Settings, System, Sound, Volume mixer, set Apple Music's output to "
+                    "CABLE Input while a song is playing.")
+            elif self.problem:
+                self.artist["text"] = self.problem
+            return
+        s = self.engine.status()
+        self.play["text"] = "Play" if s.state == "paused" else "Pause"
+        self.state["text"] = {"waiting": "Waiting for Apple Music", "buffering": "Getting ahead",
+                              "playing": "Now playing", "paused": "Paused"}[s.state]
+        if s.state == "buffering":
+            left = max(0, s.target - s.lead)
+            self.title["text"] = f"Music starts in {left:.0f} s"
+            self.artist["text"] = f"Listening ahead to {s.now.title}" if s.now else \
+                "Listening ahead"
+        elif s.now:
+            self.title["text"] = s.now.title
+            self.artist["text"] = s.now.artist
+        else:
+            self.title["text"] = "Press play in Apple Music" if s.state == "waiting" else "Playing"
+            self.artist["text"] = ""
+        self.next["text"] = f"Next: {s.next.title}" if s.next else ""
+        self.how["text"] = "" if not s.next else (s.next.how or "Working out the transition")
+        if self.engine.skip:
+            self.how["text"] = "Moving on as soon as the next song can be mixed in"
+        self.bar["value"] = min(1, s.lead / max(1, s.target))
+        self.lead["text"] = f"{s.lead:.0f} s ahead of you"
+        if s.filling and s.lead < s.target:
+            self.lead["text"] += f", catching up to {s.target:.0f} s while paused"
+        self.note["text"] = self._warning(s)
+
+    def _warning(self, s):
+        m = self.media
+        if m.error:
+            return m.error
+        if m.f.playing and not s.lead and self.io.level < 1e-4:
+            return ("Apple Music is playing but no sound is reaching Segue. In Windows Settings, "
+                    "System, Sound, Volume mixer, set Apple Music's output to CABLE Input.")
+        return " ".join(n + "." for n in self.listener.notes)
+
+    def settings(self):
+        w = tk.Toplevel(self.root, bg=BG)
+        w.title("Segue settings")
+        w.transient(self.root)
+        f = ttk.Frame(w, padding=20)
+        f.pack(fill="both", expand=True)
+        try:
+            ins, outs = devices.list_devices()
+        except Exception:
+            ins, outs = {}, {}
+        source, speakers = devices.pick_devices(ins, outs, self.cfg.source, self.cfg.speakers,
+                                                devices.default_output())
+        values = {}
+
+        def row(text, widget):
+            ttk.Label(f, text=text).pack(anchor="w", pady=(8, 2))
+            widget.pack(fill="x")
+        for key, text, names, cur in (
+                ("source", "Listen to", list(ins), source),
+                ("speakers", "Play through", [n for n in outs if not devices.is_cable(n)],
+                 speakers)):
+            values[key] = tk.StringVar(value=cur)
+            row(text, ttk.Combobox(f, textvariable=values[key], values=names, state="readonly",
+                                   width=46))
+        for key, text, lo, hi in (("lead", "Head start (seconds of silence at the start)", 45, 120),
+                                  ("max_blend", "Longest blend (seconds)", 6, 32)):
+            values[key] = tk.IntVar(value=getattr(self.cfg, key))
+            row(text, tk.Scale(f, from_=lo, to=hi, orient="horizontal", variable=values[key],
+                               bg=BG, fg=TEXT, troughcolor=PANEL, highlightthickness=0, bd=0,
+                               activebackground=ACCENT))
+        values["stems"] = tk.BooleanVar(value=self.cfg.stems)
+        ttk.Checkbutton(f, text="Split songs into parts (applies after a restart)",
+                        variable=values["stems"]).pack(anchor="w", pady=(12, 0))
+        ttk.Label(f, text="Effects Segue may use").pack(anchor="w", pady=(12, 2))
+        grid = ttk.Frame(f)
+        grid.pack(fill="x")
+        effects = {k: tk.BooleanVar(value=k not in self.cfg.off) for k in EFFECTS}
+        for i, (k, name) in enumerate(EFFECTS.items()):
+            ttk.Checkbutton(grid, text=name, variable=effects[k]).grid(
+                row=i // 2, column=i % 2, sticky="w", padx=(0, 24), pady=1)
+
+        def save():
+            for k, v in values.items():
+                setattr(self.cfg, k, v.get())
+            self.cfg.off = [k for k, v in effects.items() if not v.get()]
+            self.cfg.save()
+            w.destroy()
+            if self.listener and not self.loading:
+                self.start()
+        buttons = ttk.Frame(f)
+        buttons.pack(fill="x", pady=(6, 0))
+        ttk.Button(buttons, text="Save", style="Accent.TButton", command=save).pack(side="left")
+        if hasattr(os, "startfile"):
+            ttk.Button(buttons, text="Windows volume mixer",
+                       command=lambda: os.startfile("ms-settings:apps-volume")
+                       ).pack(side="left", padx=8)
+        ttk.Label(f, text="Saving starts the head start again.", style="Dim.TLabel"
+                  ).pack(anchor="w", pady=(10, 0))
+        return w
+
+
+def main():
+    App().root.mainloop()

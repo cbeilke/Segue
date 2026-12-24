@@ -1,0 +1,110 @@
+import numpy as np
+import pytest
+
+from sim import attacks, song
+from segue import SR
+from segue import effects as fx
+
+
+def tone(f, sec=4):
+    t = np.arange(int(sec * SR)) / SR
+    return np.repeat(0.3 * np.sin(2 * np.pi * f * t)[:, None], 2, 1).astype(np.float32)
+
+
+def pitch(x):
+    s = np.abs(np.fft.rfft(x[:, 0] * np.hanning(len(x)), 8 * len(x)))
+    return np.argmax(s) * SR / (8 * len(x))
+
+
+def rms(x):
+    return float(np.sqrt((x ** 2).mean()))
+
+
+@pytest.mark.parametrize("faster", [1.25, 1.08, 1.03, 0.97, 0.92, 0.8])
+def test_warp_places_beats(faster):
+    x, b = song(120, 16)
+    y = fx.warp(x, b[:33], b[:33] / faster, reach=0.004)
+    d = attacks(y[:, 0], b[1:31] / faster) - attacks(x[:, 0], b[1:31])
+    assert np.abs(np.median(d)) < 5 and np.abs(d).max() < 10
+
+
+@pytest.mark.parametrize("ratio", [0.85, 1.2])
+def test_tonal_warp_keeps_pitch_level_and_steadiness(ratio):
+    x = tone(220) + tone(277.2) + tone(329.6)
+    n = len(x)
+    y = fx.warp_tonal(x, [0, n], [0, n * ratio])
+    assert abs(len(y) - n * ratio) < 2
+    mid = y[SR // 2:-SR // 2]
+    assert abs(pitch(mid) - pitch(x)) < 1
+    lv = np.array([rms(mid[i:i + 4800]) for i in range(0, len(mid) - 4800, 4800)])
+    ref = np.array([rms(x[i:i + 4800]) for i in range(0, len(x) - 4800, 4800)])
+    assert abs(lv.mean() / ref.mean() - 1) < 0.06 and lv.std() / lv.mean() < 0.12
+
+
+def test_tonal_warp_starts_as_the_original():
+    """The first moment must continue the untouched capture without a click."""
+    x, _ = song(120, 8)
+    y = fx.warp_tonal(x, [0, SR, 5 * SR], [0, SR, 4.4 * SR])
+    k = SR // 2
+    assert np.abs(y[:k] - x[:k]).max() < 0.02
+
+
+@pytest.mark.parametrize("semis", [-2, 1, 2])
+@pytest.mark.parametrize("tonal", [True, False])
+def test_pitch_shift(semis, tonal):
+    x = tone(330)
+    n = len(x)
+    y = fx.render(x, [0, n], [0, n], [semis, semis], tonal)
+    assert len(y) == n
+    cents = 1200 * np.log2(pitch(y[SR // 2:-SR // 2]) / 330)
+    assert abs(cents - 100 * semis) < 8
+
+
+def test_open_filters_change_nothing_and_closed_ones_remove():
+    x, _ = song(120, 4)
+    n = len(x)
+    assert np.abs(fx.sweep(x, ((0, 20), (n, 20)), "high") - x).max() < 1e-3
+    assert np.abs(fx.sweep(x, ((0, 20000), (n, 20000)), "low") - x).max() < 1e-3
+    assert rms(fx.sweep(tone(80), ((0, 800), (4 * SR, 800)), "high")) < 0.01 * rms(tone(80))
+    assert rms(fx.sweep(tone(6000), ((0, 800), (4 * SR, 800)), "low")) < 0.01 * rms(tone(6000))
+
+
+def test_echo_repeats_on_time_and_dies_away():
+    x = np.zeros((SR // 10, 2), np.float32)
+    x[:480] = np.random.default_rng(0).normal(0, 0.3, (480, 2))
+    d = int(0.3 * SR)
+    y = fx.echo(x, d, 6 * SR)
+    lv = [rms(y[k * d:k * d + 960]) for k in range(1, 8)]
+    assert rms(y[:d - 500]) < 1e-3 * lv[0]
+    assert all(b < a for a, b in zip(lv, lv[1:])) and lv[-1] < 0.1 * lv[0]
+    assert rms(y[-SR:]) < 0.02 * lv[0]
+
+
+def test_reverb_is_as_loud_as_its_input_and_ends():
+    x = np.random.default_rng(0).normal(0, 0.1, (6 * SR, 2)).astype(np.float32)
+    x = fx.band(x, 200, 3000)
+    y = fx.reverb(x, 2, 12 * SR)
+    assert 0.6 < rms(y[4 * SR:6 * SR]) / rms(x[4 * SR:]) < 1.6
+    assert rms(y[9 * SR:]) < 1e-3
+
+
+def test_brake_falls_and_stops():
+    y = fx.brake(tone(440), 2 * SR)
+    assert pitch(y[:SR // 4]) > 380 > pitch(y[SR:SR + SR // 4]) and np.abs(y[-50:]).max() < 0.01
+
+
+@pytest.mark.parametrize("beats", [3, 4, 6, 8])
+def test_roll(beats):
+    p = fx.roll_pattern(beats)
+    assert sum(p) == beats and p[0] == 1 and p[-1] == 0.25
+    x, b = song(120, 2)
+    e = np.concatenate([[0], np.cumsum(p)]) * SR / 2
+    y = fx.roll(x, e)
+    assert len(y) == round(e[-1])
+    assert np.array_equal(y[int(e[1]) + 300:int(e[1]) + 5000], x[300:5000])
+
+
+def test_riser_climbs():
+    y = fx.riser(4 * SR)
+    lv = [rms(y[i * SR:(i + 1) * SR]) for i in range(4)]
+    assert lv == sorted(lv) and lv[0] < 0.1 and 0.5 < lv[3] < 1.1
