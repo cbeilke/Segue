@@ -6,9 +6,10 @@ from segue.media import PAUSED, PLAYING, Follower, split_artist
 
 class Rec:
     def __init__(self):
-        self.calls, self.quiet, self.asked_at = [], 0.0, None
+        self.calls, self.quiet, self.asked_at, self.finished = [], 0.0, None, None
 
-    def track(self, title, artist="", album="", skipped=False):
+    def track(self, title, artist="", album="", skipped=False, finished=False):
+        self.finished = finished
         self.calls.append(("track", title, album, skipped))
 
     def quiet_for(self):
@@ -43,19 +44,19 @@ def test_artist_field_holds_album():
 def test_natural_song_change(f):
     play(f, 1, 199.5)
     play(f, 199.5, 202, "B", begin=199.5)
-    assert f.e.calls == [("track", "B", "Album", False)]
+    assert f.e.calls == [("track", "B", "Album", False)] and f.e.finished
 
 
 def test_song_change_by_the_listener(f):
     play(f, 1, 60)
     play(f, 60, 61, "B", begin=60)
-    assert f.e.calls == [("track", "B", "Album", True)]
+    assert f.e.calls == [("track", "B", "Album", True)] and not f.e.finished
 
 
 def test_length_not_reported(f):
     play(f, 1, 60, length=0)
     play(f, 60, 61, "B", length=0)
-    assert f.e.calls == [("track", "B", "Album", False)]
+    assert f.e.calls == [("track", "B", "Album", False)] and not f.e.finished
 
 
 def test_blink_through_paused_is_ignored(f):

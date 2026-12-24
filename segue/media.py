@@ -36,12 +36,13 @@ class Follower:
         """position is already extrapolated to `now`; end is 0 when the player does not report it."""
         artist, album = split_artist(artist, album)
         if title and (title, artist) != self.song:
-            skipped = False
+            skipped = finished = False  # neither when the time left is not known
             if self.song and self.left_at and self.playing:
                 left = self.left_at[0] - (now - self.left_at[1])
                 skipped = left > 8
+                finished = not skipped
             self.song, self.left_at = (title, artist), None
-            self.e.track(title, artist, album, skipped=skipped)
+            self.e.track(title, artist, album, skipped=skipped, finished=finished)
         elif end > 0 and status == PLAYING:
             self.left_at = end - position, now
 
@@ -72,6 +73,7 @@ class MediaSession(threading.Thread):
         self.f = follower
         self.loop = asyncio.new_event_loop()
         self.session = None
+        self.running = True
         self.app = ""
         self.error = ""
         self.others = []
@@ -84,13 +86,20 @@ class MediaSession(threading.Thread):
             self.error = f"Windows media controls are not available: {e}"
             log.warning(self.error)
             return
-        self.loop.run_until_complete(self._poll())
+        try:
+            self.loop.run_until_complete(self._poll())
+        finally:
+            self.loop.close()
+
+    def stop(self):
+        """Stop following. The thread ends at its next poll."""
+        self.running = False
 
     async def _poll(self):
         from winrt.windows.media.control import \
             GlobalSystemMediaTransportControlsSessionManager as Manager
         manager = None
-        while True:
+        while self.running:
             try:
                 manager = manager or await Manager.request_async()
                 sessions = list(manager.get_sessions())

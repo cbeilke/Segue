@@ -51,6 +51,7 @@ class Player(threading.Thread):
     def play(self): pass
     def pause(self): pass
     def next(self): pass
+    def stop(self): pass
 
 
 devices.list_devices = lambda: ({"CABLE Output (VB-Audio Virtual Cable)": "pulse"}, {"Speakers": "pulse"})

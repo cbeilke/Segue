@@ -44,13 +44,14 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 128 tests; all pass on Linux
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 133 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
     .venv\Scripts\python Segue.pyw                                # the app, from this source
 
-These were written on Linux; the PowerShell lines have not been run. Songs downloaded by Apple Music
+These were written on Linux. The tests have been run on Windows (without the AI packages); the other
+PowerShell lines have not. Songs downloaded by Apple Music
 are copy-protected and cannot be read by `render.py`; it needs ordinary audio files.
 
 Close the installed Segue before running from source: only one copy may be open (a mutex), and both

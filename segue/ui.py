@@ -132,12 +132,15 @@ class App:
             log.info("listening to %s, playing to %s", source, speakers)
         except Exception as e:
             log.exception("could not start audio")
+            self.stop()  # otherwise the window would look as if it were running
             self.problem = f"Audio could not start: {e}"
 
     def stop(self):
         if self.io:
             self.io.stop()
         self.io = None
+        if self.media:  # it holds on to the engine and all of its stored audio
+            self.media.stop()
 
     def toggle(self):
         if not self.io:

@@ -32,7 +32,7 @@ def main():
     class Log:
         titles = []
 
-        def track(self, title, artist="", album="", skipped=False):
+        def track(self, title, artist="", album="", skipped=False, finished=False):
             self.titles.append(f"{title} by {artist}")
 
         def quiet_for(self):

@@ -328,6 +328,46 @@ def test_skipping_through_several_songs():
     assert [t.title for t in s.e.tracks][-1] == "Z" and len(s.e.tracks) <= 2
 
 
+def test_skip_button_during_a_transition():
+    a, b, c = song(120, 60), song(124, 90, seed=4), song(118, 60, seed=9)
+    s = Sim(L, [a, b, c])
+    asked = []
+    s.e.on_need_next = lambda: asked.append(1)
+    while s.e.splice is None:
+        s.step()
+    s.e.next()                        # the first song is still the main one: already moving on
+    assert not asked and not s.e.skip
+    while s.e.splice_pos < s.e.splice.b_at:
+        s.step()
+    s.e.next()                        # now it means the song after the one coming in
+    assert s.e.splice is not None and len(asked) == 1
+    s.src = np.concatenate([s.src[:s.t], c[0]])
+    s.events = []
+    s.e.track("Song C", "Artist", "C", skipped=True)
+    t0 = len(s.out)
+    while s.e.status().now.title != "Song C":
+        s.step()
+        assert len(s.out) - t0 < 450
+    assert not s.e.skip
+
+
+def test_interlude_is_heard_as_recorded():
+    """A short track that plays to its end is kept; one that was skipped away from is dropped."""
+    a, x, b = song(120, 50), song(95, 6, seed=3), song(118, 50, seed=9)
+    for finished in (True, False):
+        s = Sim(L, [a, x, b])
+        track = s.e.track
+        s.e.track = lambda *k: track(*k, finished=finished)
+        y = s.run()
+        n, at = 10 * SR, len(a[0]) + int(1.2 * SR) + SR
+        piece = s.src[at:at + n, 0]
+        probe = piece[:SR // 10]
+        near = np.flatnonzero(y[:-n, 0] == probe[100])
+        heard = any(np.array_equal(y[i - 100:i - 100 + n, 0], piece) for i in near if i >= 100)
+        assert heard == finished
+        assert s.e.status().now.title == "Song 2"
+
+
 def test_gapless_album_is_left_alone():
     x, _ = song(120, 80)
     cut = 90 * SR

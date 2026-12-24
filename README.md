@@ -59,7 +59,8 @@ makes the chords fit, and **Tempo ride** allows the larger tempo differences.
 
 Segue picks the style that suits the two songs and avoids repeating the last few. A plain crossfade
 is left only for when the head start is too short for anything else, or the effects are off.
-Consecutive songs that run together on one album are left exactly as recorded.
+Consecutive songs that run together on one album are left exactly as recorded, and so are
+interludes shorter than 20 seconds.
 
 Music arrives at normal speed, so every overlap uses up some of the head start. Looping the next
 song's opening, or the old song's last bars, costs nothing and can win time back.

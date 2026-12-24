@@ -21,6 +21,7 @@ from .timeline import Timeline
 log = logging.getLogger("segue")
 SILENCE = 2e-4
 B_SHORT = 17  # seconds of the next song that are enough to loop its opening
+BRIEF = 20    # a track shorter than this, in seconds, is an interlude or was skipped
 
 
 @dataclass
@@ -32,6 +33,8 @@ class Track:
     hint: int = 0
     prev_end: int = 0
     skipped: bool = False
+    finished: bool = False   # the previous song is known to have played to its end
+    brief: bool = False      # a short track that is left as recorded
     state: str = "new"   # new, located, done
     how: str = ""        # what was done, for display
     stems: tuple = None  # (first sample, parts) of the end of the previous song
@@ -97,9 +100,10 @@ class Engine:
     def _oldest_needed(self):
         return self.p if self.splice is None else min(self.p, self.splice.src_in)
 
-    def track(self, title, artist="", album="", skipped=False):
+    def track(self, title, artist="", album="", skipped=False, finished=False):
         with self.lock:
-            t = Track(title, artist, album, hint=self.tl.head, skipped=skipped)
+            t = Track(title, artist, album, hint=self.tl.head, skipped=skipped,
+                      finished=finished)
             if self.tracks and self.tracks[-1].key == t.key and \
                     self.tl.head - self.tracks[-1].hint < 5 * SR:
                 return  # the same change reported twice
@@ -152,11 +156,12 @@ class Engine:
     def next(self):
         """Move on as soon as a transition into the next song is ready."""
         with self.lock:
-            if self.skip:
-                return
+            s = self.splice
+            if self.skip or (s is not None and self.splice_pos < s.b_at):
+                return  # already on the way to the next song
             self.skip = True
-            ask = not any(t.state != "done" or t.start > self.p for t in self.tracks[1:]) \
-                and self.splice is None
+            pos = self._position()  # past the song that a transition is bringing in right now
+            ask = not any(t.state != "done" or t.start > pos for t in self.tracks[1:])
         if ask:
             self.on_need_next()
 
@@ -245,7 +250,11 @@ class Engine:
             if t.state != "located":
                 continue
             later = self.tracks[i + 1] if i + 1 < len(self.tracks) else None
-            if later and later.hint - t.start < 20 * SR:
+            brief = later and later.hint - t.start < BRIEF * SR
+            if brief and later.finished:  # an interlude, too short to mix in and out of
+                t.brief, t.state, t.how = True, "done", "left as recorded, short track"
+                continue
+            if brief:
                 # Too short to be worth hearing: the listener was skipping through songs.
                 if later.state == "new":
                     if self.tl.head < later.hint + int(2.5 * SR):
@@ -273,6 +282,9 @@ class Engine:
         gap = t.start - t.prev_end
         if prev.album and prev.album == t.album and not t.skipped and gap < 0.05 * SR:
             t.how = "left as recorded, same album"
+            return
+        if prev.brief:
+            t.how = "left as recorded, after a short track"
             return
         # Leave room to compute. If the playhead is already past this, the change is left alone.
         earliest = p + int(8 * SR)
