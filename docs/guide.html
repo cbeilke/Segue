@@ -12,19 +12,19 @@ a{color:#1a5fb4}
 </style></head><body>
 <h1>How to use Segue</h1>
 <p class="by"><span>Dec 25, 2026</span></p>
-<p>Segue mixes each song into the next on Windows, with DJ-style effects. It works with Apple Music, YouTube Music, Spotify and other music apps. Set it up once, then open Segue and press play in your music app. Music starts after about a minute of silence, while Segue listens ahead. This guide covers version a0.22 (alpha 21).</p>
+<p>Segue mixes each song into the next on Windows, with DJ-style effects. It works with Apple Music, YouTube Music, Spotify and other music apps. Set it up once, then open Segue and press play in your music app. Music starts after about a minute of silence, while Segue listens ahead. This guide covers version a0.23 (alpha 21).</p>
 
 <h2>Set up once</h2>
 <p>Your music app plays into a virtual cable, Segue picks the sound up there, and only Segue plays through your speakers.</p>
 <ol>
-<li><b>Install Segue.</b> Download <code>Segue-a0.22-Setup.exe</code> from <a href="https://github.com/cbeilke/Segue/releases">github.com/cbeilke/Segue/releases</a> and run it. If Windows doesn’t recognize the app, choose <b>More info</b>, then <b>Run anyway</b>. Setup downloads about 250 MB, or a few GB on a PC with an NVIDIA graphics card.</li>
+<li><b>Install Segue.</b> Download <code>Segue-a0.23-Setup.exe</code> from <a href="https://github.com/cbeilke/Segue/releases">github.com/cbeilke/Segue/releases</a> and run it. If Windows doesn’t recognize the app, choose <b>More info</b>, then <b>Run anyway</b>. Setup downloads about 250 MB, or a few GB on a PC with an NVIDIA graphics card.</li>
 <li><b>Install VB-CABLE</b>, the free virtual cable, from <a href="https://vb-audio.com/Cable/">vb-audio.com/Cable</a>. Extract its zip, run <code>VBCABLE_Setup_x64.exe</code> as administrator, then restart the PC.</li>
 <li><b>Check your speakers.</b> In Windows <b>Settings &gt; System &gt; Sound</b>, make sure the output is still your speakers or headphones, not CABLE Input.</li>
 <li><b>Send your music app to the cable.</b> Play a song, then open <b>Settings &gt; System &gt; Sound &gt; Volume mixer</b>. Set the output device of your music app to <b>CABLE Input</b>. The music goes silent, which is correct.</li>
 <li><b>Turn off Crossfade</b> in the music app’s settings, so the two don’t both try to blend songs.</li>
 <li><b>Open Segue</b> from the Start menu. The first time, it also downloads an 84 MB AI model in the background, which splits songs into drums, bass, vocals and the rest.</li>
 </ol>
-<p>Music in a browser works too, but then everything the browser plays goes through Segue, including videos and ads. If you used a0.1 or a0.2, delete the old Segue folder once a0.22 works. Don’t run its <code>Uninstall.bat</code>, which would delete your settings.</p>
+<p>Music in a browser works too, but then everything the browser plays goes through Segue, including videos and ads. If you used a0.1 or a0.2, delete the old Segue folder once a0.23 works. Don’t run its <code>Uninstall.bat</code>, which would delete your settings.</p>
 
 <h2>Listen</h2>
 <ol><li>Open <b>Segue</b>.</li><li>Play an album or playlist in your music app.</li><li>Wait while Segue shows <b>Music starts in … s</b>. The music then begins by itself.</li></ol>
@@ -112,7 +112,7 @@ a{color:#1a5fb4}
 <p>If Segue still doesn’t work, its log says why. Paste <code>%APPDATA%\Segue</code> into File Explorer’s address bar and open <code>segue.log</code>.</p>
 
 <h2>Update or remove Segue</h2>
-<p><b>To update,</b> open <b>Settings</b> in Segue, choose <b>Check for updates</b>, then <b>Update now</b>. Segue downloads the new version from GitHub, closes, installs it and opens again. Your settings are kept.</p><p>a0.3 and a0.4 don’t have that button. Close Segue and run <code>Segue-a0.22-Patch.exe</code> instead.</p>
+<p><b>To update,</b> open <b>Settings</b> in Segue, choose <b>Check for updates</b>, then <b>Update now</b>. Segue downloads the new version from GitHub, closes, installs it and opens again. Your settings are kept.</p><p>a0.3 and a0.4 don’t have that button. Close Segue and run <code>Segue-a0.23-Patch.exe</code> instead.</p>
 <p><b>To remove it</b> (VB-CABLE stays until you remove it with its own setup file):</p>
 <ol><li>Close Segue.</li><li>Open <b>Settings &gt; Apps &gt; Installed apps</b>, find <b>Segue</b> and choose <b>Uninstall</b>.</li><li>Choose whether to delete your settings as well. Choose <b>No</b> if you plan to install Segue again.</li><li>Set your music app’s output device back to <b>Default</b> in the volume mixer.</li></ol>
 

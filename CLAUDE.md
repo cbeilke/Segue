@@ -2,7 +2,7 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.22 (alpha 22)**, built on
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.23 (alpha 23)**, built on
 2026-12-25. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
@@ -25,8 +25,9 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
 2. **The four styles of a0.19** (`_swap`, `_chop`, `_riser`, `_spin`) and the new choice of style. A listener
    liked the first of each, and the new echo out. They have been heard once each, so keep listening.
 3. **The ten styles of a0.22** (`_dive`, `_jet`, `_gate`, `_half`, `_breakdown`, `_phone`, `_scratch`, and
-   `reverse`, `wind`, `_freeze` without a shared beat). Nobody has heard any of them. They were tested on
-   synthetic songs and measured on real ones for levels only. Expect some to need work or to go.
+   `reverse`, `wind`, `_freeze` without a shared beat). None of these ten has been judged by ear yet.
+   They were tested on synthetic songs and measured on real ones for levels only. Expect some to need work
+   or to go.
 4. **Drop to drop since a0.18**: that a new song's drop must be as strong as the old one's was measured on
    recorded songs only. Listen for a next song that enters on its verse instead of its drop.
 
@@ -53,7 +54,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 707 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 726 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -86,7 +87,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a0.22 dist/Segue-a0.22-Setup.exe dist/Segue-a0.22-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.22 (alpha 22)"
+    gh release create a0.23 dist/Segue-a0.23-Setup.exe dist/Segue-a0.23-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.23 (alpha 23)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -180,6 +181,11 @@ Ideas that explain most of the code:
   reach; `_faster` counts double time as the same pulse) and `_freeze` (A's last chord held by a phase
   vocoder, without the drums; it declines an ending that has faded away). `tests/test_ten.py` says what each
   must do. Settings lists them four across, or the window is too tall for a small laptop.
+- **Chords that clash** (`Desk.clash`): B's chords wait until A's are gone. With much head start A used to
+  play as recorded for the whole overlap, so the styles in `WAITING` kept B silent until bar 18 of 24 and
+  its first 31 s were lost; the listener called one of those "a bad mix". Since a0.23 A plays to its end, B
+  comes in at most two bars before that, and only A's beat goes on (`_long_layout` with `limit`), as it
+  always did at low head start. Without a beat to loop, the `WAITING` styles are left out, or get 4 bars.
 - **Where the new beat hits** (`Desk.moment`): at the usual head start B enters over a loop of A's beat, so
   styles differ in how that beat is handed over. `_echo`, `_build`, `_riser`, `_spin` and `_chop` do it at the
   bar where B's drums come in, or at the start of a phrase near the middle if B has had them all along.

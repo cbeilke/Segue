@@ -56,6 +56,8 @@ SUITS = {
     "breakdown": (0.26, dict(tune=0.25, lift=0.25, entry=0.15, sings=0.1, busy=-0.2, hit=0.3)),  # melodies fill the gap
     "phone": (0.57, dict(entry=0.25, lift=0.15, clash=0.1, fit=-0.15, sings=-0.2, hit=0.3)),
     "scratch": (0.55, dict(busy=0.3, entry=0.2, alike=-0.15, fit=-0.1, sings=-0.15, hit=0.3))}
+# These keep the new song back until its beat hits, unless its chords can be heard under the old song.
+WAITING = ("echo", "build", "riser", "spin", "gate", "half", "breakdown", "phone", "scratch")
 OLD_BEAT = ("swap", "chop", "build", "riser", "spin", "gate", "half", "breakdown", "phone", "scratch")
 # The same for the two that cover a change between songs without a shared beat. Neither is the favorite:
 # melodies and voices dissolve well, and a beat that is stopped dead makes room for any other.
@@ -422,10 +424,10 @@ def _seed_layout(p, gb, ratio):
     return None
 
 
-def _long_layout(p, gb, ratio, bed):
+def _long_layout(p, gb, ratio, bed, limit=24):
     """The longest overlap in which B plays once, from its start. A plays on in a loop of its last
     bars for as long as the head start cannot pay for, or a little longer to win some back. None if
-    even that does not fit.
+    even that does not fit. `limit`: the most bars of A as recorded that B may lie under.
 
     Before B enters, A may need `pre` bars: for the loop to carry a fading end, and for the tempo to
     move towards B's while only A is there to be stretched.
@@ -440,7 +442,7 @@ def _long_layout(p, gb, ratio, bed):
             ends.append(k)
     far = ratio > MAX_RIDE
     ride = 0 if ratio <= MAX_STRETCH else 6 if far else 4
-    most = 24 if ratio <= MAX_STRETCH else 8  # bars of A as recorded, which may be sung
+    most = min(limit, 24 if ratio <= MAX_STRETCH else 8)  # bars of A as recorded, which may be sung
     for budget in (-p.gain, -2 * p.gain // 3, -p.gain // 3, p.budget) if p.gain > 0 else (p.budget,):
         lay = _long_layout_for(p, gb, bed, k0, ends, far, ride, most, have, budget)
         if lay:
@@ -481,7 +483,7 @@ def _long_layout_for(p, gb, bed, k0, ends, far, ride, most, have, budget):
     return None
 
 
-def _layout(p, gb, ratio, least=2, max_loop=8):
+def _layout(p, gb, ratio, least=2, max_loop=8, limit=16):
     """The longest overlap that the head start and the captured audio allow. Looping B's opening
     makes it free, but the listener may notice the song starting twice. So loops are for when the
     head start cannot pay for ENOUGH seconds, and never outlast A."""
@@ -497,7 +499,7 @@ def _layout(p, gb, ratio, least=2, max_loop=8):
             ends.append(k)
     now = int(np.ceil((ga.index((max(p.earliest, p.a_lo) - p.a_lo + 2 * PAD) / SR) - ga.down) / m) * m +
               ga.down)
-    longest = 16 if ratio <= MAX_STRETCH else 8
+    longest = min(limit, 16 if ratio <= MAX_STRETCH else 8)
     if p.listener.stem_model is None and \
             harmony(p.a[-20 * SR:], p.b[:20 * SR]).get(0, 1) < CLASH:
         longest = 4  # with separate parts, clashing chords can simply be kept apart
@@ -554,7 +556,7 @@ def _shift(fit):
 class Desk:
     """The overlap on the mixing desk. Positions are bars from its start; `n` is where A is gone."""
 
-    def __init__(self, p, gb, lay):
+    def __init__(self, p, gb, lay, clash=False):  # clash: more of the songs has shown that they do
         ga, m = p.ga, p.ga.meter
         self.p, self.m, self.n, self.lay = p, m, lay.bars, lay
         self.until = lay.bars  # the bar at which the style really ends A's beat
@@ -597,6 +599,7 @@ class Desk:
         self.shift, self.clash, self.fit, self.rings = 0, False, 0.5, 0.0
         if self.ai:
             self._harmony(sa, {k: v[int(max(0, gb.at(lay.k0)) * SR):] for k, v in sb.items()})
+            self.clash = self.clash or clash
         else:
             sa, sb = {"mix": p.a_audio(lo, hi)}, {"mix": p.b[:b_need + PAD]}
         self.groove = self._groove(sb, gb, lay) if self.ai and lay.loop else 0
@@ -1041,6 +1044,12 @@ def _lay_over(p, gb, ratio, least):
     d = lay and Desk(p, gb, lay)
     if d and lay.bed and (not d.ai or d.clash and "other" in lay.parts):
         lay = None  # no time to split the songs, or the looped chords do not fit
+    if lay and d.ai and d.clash and lay.own > 2 and "other" not in bed[2]:
+        # B's chords have to wait until A's are gone, so A plays to its end first, and B then gets
+        # its beat alone. Under many bars of A nothing of B would be heard, and its opening be lost.
+        apart = _long_layout(p, gb, ratio, bed, 2)
+        if apart and apart.bed:
+            lay, d = apart, Desk(p, gb, apart, True)
     if lay is None and ratio > MAX_RIDE:
         return None  # too far for A and B to meet halfway
     if lay is None:
@@ -1054,15 +1063,22 @@ def _lay_over(p, gb, ratio, least):
         if lay is None:
             return None
         d = Desk(p, gb, lay)
+    waits = d.ai and d.clash and not d.bed and d.n > 4
+    if waits and not any(p.on(k) for k in SUITS if k not in WAITING):
+        short = _layout(p, gb, ratio, least, limit=4) if least <= 4 else None
+        if short:
+            lay, d, waits = short, Desk(p, gb, short, True), False
     n = d.n
     traits = d.traits(ratio)
     scores = {k: start + sum(w * traits.get(name, 0.5) for name, w in adds.items())
               for k, (start, adds) in SUITS.items() if d.ai or k not in ("parts", "breakdown")}
     scores["echo"] += 0.15 * (d.plays(d.a, "vocals", max(0, n - max(1, n // 4) - 1)) is not None)
+    if waits:
+        scores = {k: v for k, v in scores.items() if k not in WAITING}
     for k in OLD_BEAT:
         if n < 4:  # too short for them
             scores.pop(k, None)
-        elif d.plays(d.a, "drums" if d.ai else "other", n - 2) is None:
+        elif k in scores and d.plays(d.a, "drums" if d.ai else "other", n - 2) is None:
             scores[k] -= 0.5  # they are made of the old beat
     order = p.pick(scores)
     kind = order[0] if order else "blend"

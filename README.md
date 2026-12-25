@@ -1,4 +1,4 @@
-# Segue a0.22 (alpha 22)
+# Segue a0.23 (alpha 23)
 
 DJ-style transitions for Apple Music, YouTube Music, Spotify and other music apps on Windows. Segue
 sits between the music app and your speakers. It listens a minute or more ahead of you, works out where
@@ -10,7 +10,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a0.22-Setup.exe** from
+1. Download **Segue-a0.23-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -31,7 +31,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
   *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.22-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.23-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -140,6 +140,8 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a0.23**: when the chords of two songs clash, the new song is heard almost from its start. Before, *Echo out*,
+  *Loop build* and six other styles could keep it silent for up to 30 seconds and then burst in.
 - **a0.22**: ten more transition styles, which makes twenty: *Low-pass dive*, *Flanger*, *Gate*,
   *Half-time*, *Breakdown*, *Telephone*, *Scratch*, *Reverse swell*, *Wind-up* and *Freeze*. Each can be
   switched off in Settings.

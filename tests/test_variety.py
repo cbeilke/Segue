@@ -6,7 +6,7 @@ from sim import song
 from segue import SR, mixer
 from segue import effects as fx
 from segue.effects import band
-from test_engine import Split, desk, transition  # noqa: F401 (desk is a fixture)
+from test_engine import Split, desk, layout, transition  # noqa: F401 (desk and layout are fixtures)
 
 
 def db(x):
@@ -223,3 +223,53 @@ def test_a_looped_beat_with_dead_rests_gets_a_room(monkeypatch):
     assert mixer.Desk._ring(me, a, 4 * SR, 20 * SR) is a
     me.lay = NS(parts=("drums", "bass", "other"))
     assert mixer.Desk._ring(me, a, 4 * SR, 20 * SR) is a
+
+
+# --- chords that clash ---------------------------------------------------------------------------
+
+def clashing(effects, **kw):
+    """Two songs a semitone apart, with head start for a long overlap and no key shift to help."""
+    a = song(135, 60, root=45, chan=0, snare=0.3)
+    b = song(140, 80, root=46, chan=1, seed=5, snare=0.3)
+    return transition(a, b, budget=60, max_blend=40, listener=Split(), effects=effects + ("ride",), **kw)[1]
+
+
+def silent(s, d):
+    """Seconds from where the new song begins until it is heard."""
+    x = s.audio[d.pre:, 1]
+    step = SR // 4
+    level = np.sqrt((x[:len(x) // step * step].reshape(-1, step) ** 2).mean(1))
+    return np.flatnonzero(level > 0.2 * np.median(level[-16:]))[0] / 4
+
+
+@pytest.mark.parametrize("style", mixer.WAITING)
+def test_the_opening_of_a_song_with_other_chords_is_heard(style, layout):
+    """It once stayed silent for 18 of 24 bars, and then burst in 31 seconds into the song."""
+    s = clashing((style,))
+    d, lay = layout[0]
+    assert s.kind == style and d.clash and lay.bed and lay.own <= 2  # the old song has ended, and only its beat is left
+    assert silent(s, d) < 6
+
+
+@pytest.mark.parametrize("style", [k for k in mixer.WAITING if k != "breakdown"])
+def test_other_chords_and_no_beat_to_carry_on(style, layout, monkeypatch):
+    monkeypatch.setattr(mixer, "_bed", lambda p: None)
+    s = clashing((style,))
+    d, lay = layout[0]
+    assert s.kind == style and d.clash and lay.bars <= 4  # nothing to lie under for long
+    assert silent(s, d) < 8
+
+
+def test_a_style_that_waits_is_not_chosen_for_a_long_overlap_with_other_chords(layout, monkeypatch):
+    monkeypatch.setattr(mixer, "_bed", lambda p: None)
+    s = clashing(tuple(k for k in mixer.EFFECTS if k not in ("key", "ride")))
+    d, _ = layout[0]
+    assert d.clash and d.n > 4 and s.kind not in mixer.WAITING
+
+
+def test_songs_whose_chords_fit_still_overlap_as_recorded(layout):
+    a = song(135, 60, chan=0, snare=0.3)
+    b = song(140, 80, chan=1, seed=5, snare=0.3)
+    s = transition(a, b, budget=60, max_blend=40, listener=Split(), effects=("build", "ride"))[1]
+    d, lay = layout[0]
+    assert s.kind == "build" and not d.clash and lay.own > 2 and silent(s, d) < 8

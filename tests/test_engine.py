@@ -129,8 +129,8 @@ class Drums:
 def layout(monkeypatch):
     seen, init = [], mixer.Desk.__init__
 
-    def spy(self, p, gb, lay):
-        init(self, p, gb, lay)
+    def spy(self, p, gb, lay, *more):
+        init(self, p, gb, lay, *more)
         seen[:] = [(self, lay)]
     monkeypatch.setattr(mixer.Desk, "__init__", spy)
     return seen
