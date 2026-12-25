@@ -14,11 +14,26 @@ from . import SR
 
 # --- time and pitch ------------------------------------------------------------------------------
 
+def _hits(mono):
+    """Samples at which something is struck: where the level jumps within a few milliseconds."""
+    k = SR // 400
+    n = len(mono) // k
+    if n < 8:
+        return np.zeros(0)
+    lv = 10 * np.log10((mono[:n * k].reshape(n, k) ** 2).mean(1) + 1e-9)
+    before = np.maximum(np.maximum(lv[1:-2], lv[:-3]), lv[2:-1])  # the 7.5 ms before
+    rise = np.concatenate([[0, 0, 0], lv[3:] - before])
+    hit = (rise > 9) & (lv > lv.max() - 30)
+    at = np.flatnonzero(hit & ~np.concatenate([[False], hit[:-1]]))
+    return at * k
+
+
 def warp(x, src, out, reach=0.012):
     """Stretch x so that sample positions src[i] land on out[i]. Pitch is unchanged.
 
     Waveform-similarity overlap-add. Each slice is taken within `reach` seconds of exactly where the
-    map says it belongs, so timing errors never build up. Best for drums, voices and full mixes.
+    map says it belongs, so timing errors never build up. All slices with the same drum hit in them
+    put it on the same spot, where the map says. Best for drums, voices and full mixes.
     """
     src, out = np.asarray(src, float), np.asarray(out, float)
     out = out - out[0]
@@ -31,6 +46,7 @@ def warp(x, src, out, reach=0.012):
     pad = size + search
     xp = np.pad(x, ((pad, pad + size), (0, 0)))
     mono = xp.mean(1)
+    hits = _hits(mono)
     win = np.sin(np.pi * (np.arange(size) + 0.5) / size)[:, None] ** 2
     y = np.zeros((n + 2 * size, 2))
     prefer = 1 - 0.1 * (np.arange(-search, search + 1) / search) ** 2
@@ -41,15 +57,22 @@ def warp(x, src, out, reach=0.012):
         want = int(round(centre)) - hop + pad
         want = min(max(want, search), len(mono) - size - search - 1)
         pos = want
-        if last is not None:
+        near = hits[np.searchsorted(hits, want):np.searchsorted(hits, want + size)]
+        if len(near):
+            hit = near[np.abs(near - want - hop).argmin()]
+            lands = np.interp(hit - pad, src, out)
+            if src[0] <= hit - pad <= src[-1]:
+                pos = int(np.clip(round(hit - (lands - at + hop)), 0, len(mono) - size))
+        elif last is not None:
             follow = mono[last + hop:last + hop + size]  # what would naturally come next
             if len(follow) == size:
                 region = mono[want - search:want + search + size]
                 corr = fftconvolve(region, follow[::-1], "valid")
                 c = np.concatenate([[0], np.cumsum(region.astype(float) ** 2)])
-                norm = np.sqrt(np.maximum(c[size:] - c[:-size], 1e-6))
+                norm = np.sqrt(np.maximum(c[size:] - c[:-size], 1e-6) * max(1e-6, float((follow ** 2).sum())))
                 sim = corr / norm
-                pos = want - search + int(np.argmax(sim * np.where(sim > 0, prefer, 1)))
+                if sim.max() > 0.2:
+                    pos = want - search + int(np.argmax(sim * np.where(sim > 0, prefer, 1)))
         y[at:at + size] += xp[pos:pos + size] * win
         last = pos
     return y[hop:hop + n].astype(np.float32)

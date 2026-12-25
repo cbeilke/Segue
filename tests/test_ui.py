@@ -96,3 +96,26 @@ def test_media_session_thread_ends(monkeypatch):
     m.stop()
     m.join(3)
     assert not m.is_alive() and m.loop.is_closed()
+
+
+def test_edm_mode_is_kept_and_reaches_the_engine(app, monkeypatch):
+    saved = []
+    monkeypatch.setattr(Settings, "save", lambda self: saved.append(self.edm))
+    app.edm = SimpleNamespace(configure=lambda **kw: shown.append(kw["text"]))
+    shown = []
+    app.start()
+    assert not app.engine.edm
+    app.edm_mode()
+    assert app.engine.edm and saved == [True] and shown == ["EDM mode: on"]
+    app.start()                       # a restart of the sound, as after a change of settings
+    assert app.engine.edm
+    app.edm_mode()
+    assert not app.engine.edm and saved == [True, False]
+
+
+def test_drop_button_reaches_the_engine(app):
+    app.drop_mix()                    # nothing runs yet
+    app.start()
+    app.engine.state, app.engine.p = "playing", 0
+    app.drop_mix()
+    assert "head start" in app.engine.last_note

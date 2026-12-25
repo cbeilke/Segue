@@ -1,9 +1,9 @@
 # Segue
 
-Segue gives the Apple Music app on Windows what AutoMix does on the iPhone. It captures Apple Music
+Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.5 (alpha 5)**, released on
-2026-12-24. `README.md` describes what it does for the listener.
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.18 (alpha 18)**, built on
+2026-12-25, which is also the latest release on GitHub. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
 Music or a way to hear the result. a0.5 was built and tested on Windows 11 with an NVIDIA card.
@@ -22,8 +22,12 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
 
 1. **How do the styles sound?** They were checked by measurement only: beats, levels, peaks, seams.
    Listen to each style (its name is shown under the next song's title) and note what sounds bad.
-2. **The real thing on Windows**: the first log from a session with real songs showed one successful
-   transition (loop build, computed in 1.5 s). Longer sessions have not been reviewed.
+2. **Drop to drop with a0.18**: that a new song's drop must be as strong as the old one's was measured on
+   recorded songs only. Listen for a next song that enters on its verse instead of its drop.
+
+Reviewed live: a0.18 played 24 changes in a row with EDM mode off (19 part swaps, 3 filter sweeps, 2
+effects). The head start went from 240 s to about 80 s in the first hour and then held at 70 to 80 s.
+Replaying 18 of them showed no gaps and no song starting again. This was measured, not heard.
 
 Checked on Windows: the Setup installs the PyTorch build for the NVIDIA card, and both models run on
 it (about 60x real time for the stems on a fast card). Not checked: `installer/packages.py` adding
@@ -44,7 +48,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 152 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 421 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -72,11 +76,12 @@ The Setup (about 61 MB) holds Python, uv and the beat model; it downloads the pa
 PC. The Patch (about 300 KB) replaces only the app's own files, and needs a0.3 or later installed.
 Neither is signed, so Windows shows a warning when they come from a browser.
 
-For a new version: change `segue/__init__.py`, the title, file name and Versions list in
-`README.md`, and this file. Run the tests, build, and install the Patch over the previous version.
-Then publish both on GitHub, or the updater will not find them:
+For a new version: change `segue/__init__.py`, the title, file names and Versions list in
+`README.md`, `docs/guide.html`, and this file. Print the guide to `docs/How to use Segue.pdf` with
+Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
+install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a0.5 dist/Segue-a0.5-Setup.exe dist/Segue-a0.5-Patch.exe --title "Segue a0.5 (alpha 5)"
+    gh release create a0.18 dist/Segue-a0.18-Setup.exe dist/Segue-a0.18-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.18 (alpha 18)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -91,18 +96,62 @@ damaged file, not a hijacked GitHub account, because nothing is signed.
 | `segue/analysis.py` | Finds where songs meet, beats and bars, harmony; `Listener` owns the AI models |
 | `segue/beatmodel.py` | Beat This! (`models/beat_this-final0.pt`, ships with the app) |
 | `segue/mixer.py` | `make_transition`: studies a pair, picks a style, renders a `Splice` |
+| `segue/whole.py` | *Listen first*: a recording without a limit, and the way through all songs of it |
+| `segue/drops.py` | Finds drops, and mixes one song's build-up into the other's drop |
 | `segue/effects.py` | Signal processing: time and pitch stretching, echo, reverb, filters, loops, tape stop |
-| `segue/media.py` | Windows media session: titles, play, pause, next |
+| `segue/media.py` | Which app to follow, and its titles, play, pause, next (Windows media session) |
+| `segue/cable.py` | Which programs send sound into the cable (Windows audio sessions, by ctypes) |
 | `segue/devices.py` | Sound devices and streams (WASAPI) |
 | `segue/update.py` | Looks for a newer release on GitHub, downloads its Patch and starts it with `/UPDATE`, which waits for the app to close and opens it again |
 | `segue/ui.py`, `settings.py`, `check.py` | Window, settings, "Check Segue setup" |
+| `docs/` | The guide for listeners: `guide.html`, and the PDF printed from it |
 | `installer/` | NSIS script, `Segue.exe` host (`launcher.c`), the package download during Setup (`packages.py`) |
 | `tests/sim.py` | Synthetic songs with known beats, and a virtual-time run of the engine |
 
 Ideas that explain most of the code:
 
 - **Head start.** Music arrives at normal speed, so each overlap uses some up (`Splice.drain`).
-  Looping the next song's opening is free. Looping the old song past its end wins time back.
+  `Engine._prepare` spends down to 45 s before it asks for music to be repeated. Looping the next
+  song's opening is free, but is heard as the song starting twice unless only drums and bass loop.
+  Looping the old song past its end wins time back.
+- **Long overlaps** (`_long_layout`, needs the stems): A's last steady bars (`_bed`: drums and bass, or
+  everything but the voice) play on under B for as long as the overlap lasts. `Layout.pre` bars come
+  before B enters, for fading ends and for riding the tempo while only A is stretched. `own` below 0
+  lets the loop play alone, which wins head start back. Loops stay under `LONGEST_LOOP` seconds.
+- **New beat first** (`_seed`, `_seed_layout`, `_beat_first`, needs the stems): for when A has no beat to
+  loop. B's first steady bars of drums play in a loop under A's last bars, at A's tempo, which then moves
+  to B's. B starts on the bar line after A, so nothing is spent; `rests` bars of the beat alone win some
+  back. B's drums often start 15 to 25 s in, so this depends on how much of B is stored.
+- **Winning head start back**: `gain` asks for a little on every change below the reserve, only by means of
+  the beat alone; `floor_gap` (below 53 s, in EDM mode always) also allows loops of A's last two bars.
+- **Beat grid** (`steadiest`): the tempo of the clearest 20 s is laid over the whole passage, because the
+  model guesses in quiet intros (107 for 98 BPM, 176 for 140) and switches to double tempo halfway.
+  Before that, `single_beats` merges two beats closer than 130 ms (a swung hit before the beat) and
+  `whole_beats` drops the half beats that the model adds here and there. When a passage has two tempos,
+  `Pair.study` looks at the 26 s next to the change only.
+- **Drums on the same spot**: `fx.warp` puts all slices with the same hit in them where the map says (it
+  used to be up to 12 ms late), and `drum_lag` lines the drums of B up with those of A once both are
+  split, because each grid follows its full mix. Measured on real pairs: 8 to 15 ms apart before, 0 to 5 after.
+- **Levels** (`_lift`, `_ride`, `arrival`): A's loop is lifted by up to 4 dB where it is thinner than the
+  full song was, and comes down under a much quieter B. B's drums and bass take over at the first bar at
+  which they are clearly bigger than the loop; A's hi-hats stay until the loop would have ended.
+- **Moving on** (`Pair.leaving`, `Engine.skip`): the old song is cut short at `earliest`, so the mix
+  starts where the listener is. A change already planned for the end of the song is planned again.
+  Below `CUT` seconds of head start the old song plays to its end instead, which wins some back.
+- **Listen first** (`Engine.whole`, `whole.py`): an engine of its own, with a `Record` in place of the
+  `Timeline`. States: `recording` (silent), `planning`, `playing`, then `over`, and the window makes a
+  normal engine again. `route` picks the drops for all changes together, `mix_drops` and `_prepare` make
+  the mixes. While the mix plays, what the player does is ignored. 16 bits per sample, 0.7 GB per hour,
+  in memory only.
+- A new song's drop has to be about as strong as the old one's (`drops.weaker`). As long as only a quiet
+  opening has been heard, the bass that joins the verse looks like a drop.
+- **Drop to drop** (`Engine.hunt`, `drops.py`): on the button, or in EDM mode. A drop of this song is looked for
+  near the end of the capture, `DROP_AWAY` or more ahead of the listener. Only then is the player asked for
+  the next song, whose first drop must be captured before the listener is `DROP_LATE` from the old one.
+  Otherwise `_give_up` hands over to an ordinary change, and the rest of the old song is lost.
+  `Engine.edm` does it unasked, from the second drop of a song on. Each one costs the next song's intro,
+  about 55 s of head start, so `DROP_LEAD` keeps songs from being cut for a drop that cannot be reached.
+  Apple Music reports no genre and cannot jump inside a song (checked), so drops are found by ear only.
 - **A splice replaces a stretch of the timeline.** Outside it the listener hears the untouched
   capture, so the audio at both ends of a splice must match the original sample for sample. The
   tests check this for every style.
@@ -110,8 +159,9 @@ Ideas that explain most of the code:
   (`MAX_RIDE`; 16% when songs are not split into parts), both songs on one beat grid, in styles
   `_parts`, `_filter`, `_echo`, `_build`. `_change`: everything else, as `_hit` (echo, build, brake)
   or `_wash`. `_fade` is the last resort.
-- **The choice of style is a set of hand-written scores**, fed by what the models hear, with a
-  penalty for styles used in the last three changes (`Pair.pick`). It is not a trained model.
+- **The choice of style is a set of hand-written scores**, fed by what the models hear. It depends on
+  the two songs only: the listener does not want earlier changes to matter, and likes long part swaps
+  and filter sweeps best. It is not a trained model. The log says what decided (`Splice.note`).
 - **Stems.** Demucs gives drums, bass and vocals; "other" is the remainder, so the parts always add
   up to the input. If there is no time, the same effects work on the whole mix.
 
@@ -119,7 +169,28 @@ Ideas that explain most of the code:
 
 - The first a0.x versions crossfaded nearly everything because pairs over 8% apart in tempo had no
   other option. Watch the log for `fade` creeping back in.
+- a0.5 kept 78 of 90 s of head start in reserve, so nearly every overlap was paid for by playing the
+  next song's intro twice, sometimes alone, and slow songs had silence in the loop: its length was
+  counted in the old song's tempo and ran past the captured audio.
+- a0.7 looped up to 8 bars of the old song, played its last two bars up to 4 times, and after "Mix to
+  next" jumped ahead inside it first. The listener heard the old song starting again.
+- a0.8 mixed nothing at 30 to 35 s of head start: it planned too late, kept 8 s to compute and would not
+  spend 2 s. Nothing mixed also meant nothing won back. Only a run of several songs shows this.
+- a0.9 still left songs unmixed at about 31 s when the old one faded out and 2 s or more of silence
+  followed. A silence uses up head start as well. Test with silences, not only with songs back to back.
+- Up to a0.11, "Mix to next" for every new song took the head start from 90 to 9 s in 12 presses. Below
+  about 17 s nothing can be mixed, and it does not come back by itself; Pause refills it.
 - Demucs crashes on zero-length input. `Pair.split` and `Engine._separate_early` guard against it.
+- Apple Music can hang while it loads a song and still say that it plays. Follow what can be heard on the
+  cable, not what a player says about itself.
+- Build-ups mislead the beat model: triplets in "Tsunami" gave 192 instead of 128 BPM at full confidence.
+  The seconds after a drop are clear, so `drops._beats_near` takes the tempo from there.
+- Browsers name another, paused tab for a moment while the next song loads, or take their player away
+  for a second. Neither is a song.
+- A planned mix can leave out the place where another one was planned. The engine drops that one, or the
+  music would jump back to it.
+- Browsers can set the clock of the next song before its title, show the page's address as the artist at
+  first, and say "paused" while the next song loads. `Follower` allows for all three.
 - Before anything plays, Apple Music reports a song called "Not Playing", without artist or length.
 - Stretch drums, bass and vocals with `warp` (overlap-add) and "other" with `warp_tonal` (phase
   vocoder). Measured on real songs, drums stay within about 5 ms of the beat at the median.

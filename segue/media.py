@@ -1,14 +1,66 @@
-"""Follows and controls the Apple Music app through the Windows media session, the same system
-service that drives the volume flyout and the media keys."""
+"""Follows and controls the app that plays into the cable through the Windows media session, the same
+system service that drives the volume flyout and the media keys. Apps that do not take part in it are
+followed by ear."""
 import asyncio
 import logging
+import re
 import threading
 import time
 
+from . import cable
 
 log = logging.getLogger("segue")
 PLAYING, PAUSED = 4, 5
 PLAYERS = ("applemusic", "appleinc.apple", "itunes")
+# Programs whose name is part of the name that Windows gives their player
+KNOWN = PLAYERS + ("chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "spotify", "tidal")
+HASHES = {"308046b0af4a39cb": "firefox"}
+# What a browser shows as the artist until the page has said what is playing
+PAGE = re.compile(r"(https?://)?([\w-]+\.)+(com|net|org|tv|fm|io|app)/?", re.I)
+GAP, SHORTEST = 1.0, 45.0  # without titles: silence between two songs, and the least from one to the next
+
+
+def _plain(name):
+    name = re.sub(r"[^a-z0-9]", "", name.lower())
+    return next((v for k, v in HASHES.items() if k in name), name)
+
+
+def plays_into(app, programs):
+    """Whether the player with this name is one of the programs; None when its name does not tell."""
+    name = _plain(app)
+    if any(len(_plain(p)) > 2 and _plain(p) in name for p in programs):
+        return True
+    return False if any(_plain(k) in name for k in KNOWN) else None
+
+
+def choose(players, programs, current=""):
+    """Which player to follow. players: {name: status}. programs: {program: heard} for all that use
+    the cable, None when that is not known. "" when no player fits."""
+    old = current if current in players else ""
+    music = next((a for a in players if any(p in a.lower() for p in PLAYERS)), "")
+    if programs is None:
+        going = [a for a in (old, music, *players) if a and players[a] == PLAYING]
+        return (going or [old or music])[0]
+    loud = [p for p, heard in programs.items() if heard]
+    if loud:
+        for sure in (True, None):
+            fit = [a for a in (old, *players) if a and plays_into(a, loud) is sure and
+                   (sure or players[a] == PLAYING)]
+            if fit:
+                return next((a for a in fit if players[a] == PLAYING), fit[0])
+        return ""
+    return old or ("" if current else music)  # nothing can be heard, such as between two songs
+
+
+def name_of(app):
+    """A player's name for people."""
+    name = _plain(app)
+    for key, text in (("youtubemusic", "YouTube Music"), ("cinhimbnkk", "YouTube Music"),
+                      ("chrome", "Chrome"), ("msedge", "Edge"), ("firefox", "Firefox"),
+                      ("applemusic", "Apple Music"), ("spotify", "Spotify"), ("itunes", "iTunes")):
+        if key in name:
+            return text
+    return app.split("!")[0].split("_")[0].split(".")[-1].capitalize()
 
 
 def split_artist(artist, album):
@@ -28,25 +80,86 @@ class Follower:
         self.left_at = None      # (seconds left in the song, when that was observed)
         self.pause_seen = None
         self.expect_until = 0    # ignore the echo of our own play/pause commands until then
+        self.clock = None        # (position, length, when) as last seen
+        self.before = None       # (seconds that were left when the clock jumped, when)
+        self.page_at = None      # since when a browser shows only the name of the page
+        self.count, self.gap, self.began = 0, True, None  # for apps that report nothing
 
     def expect(self, playing, now):
         self.playing, self.pause_seen, self.expect_until = playing, None, now + 2.0
+
+    def switch(self):
+        """Another app is followed from now on. What was known about the time left is of no use."""
+        self.left_at = self.clock = self.before = self.page_at = self.pause_seen = None
+        self.expect_until, self.gap = 0, True
+
+    def _left(self, now):
+        """Seconds that were left of the song. Browsers may set the clock of the next song before they
+        give its title, so what counts is the time left before the clock jumped."""
+        if self.before and now - self.before[1] < 5:
+            return self.before[0]
+        return self.left_at[0] - (now - self.left_at[1]) if self.left_at else None
+
+    def _watch_clock(self, now, position, end):
+        if self.clock:
+            at, length, seen = self.clock
+            jumped = position < min(5, at - 5) or abs(end - length) > 1
+            if jumped and self.left_at:
+                self.before = self.left_at[0] - (now - self.left_at[1]), now
+        self.clock = position, end, now
+        self.left_at = end - position, now
+
+    def gone(self):
+        """The player that is followed is not there. Browsers take theirs away for a moment between two
+        songs, so nothing is made of that until it has been silent for a while."""
+        quiet = self.e.quiet_for()
+        self.gap = self.gap or quiet >= GAP
+        if self.playing and quiet >= 3:
+            self.playing = False
+            self.e.finish()
+
+    def by_ear(self, now, program, loud):
+        """An app plays into the cable that tells Windows nothing. A silence is taken for the end of
+        a song."""
+        quiet = self.e.quiet_for()
+        if loud and self.playing is not True:
+            self.playing = True
+            self.e.resume()
+        elif self.playing and not loud and quiet >= 3:
+            self.playing = False
+            self.e.finish()
+        if quiet >= GAP:
+            self.gap = True
+        elif self.gap and self.playing and quiet < 0.5:
+            self.gap = False
+            if self.began is None or now - self.began >= SHORTEST:
+                self.count, self.began = self.count + 1, now
+                self.song = f"Song {self.count}", program
+                self.e.track(*self.song)
 
     def update(self, now, title, artist, album, status, position=0.0, end=0.0):
         """position is already extrapolated to `now`; end is 0 when the player does not report it."""
         artist, album = split_artist(artist, album)
         if not artist and end <= 0:
             title = ""  # Apple Music's "Not Playing", which is not a song
+        if title and PAGE.fullmatch(artist):
+            self.page_at = self.page_at or now
+            if now - self.page_at < 3:
+                title = ""  # the real title is about to follow
+        else:
+            self.page_at = None
+        if self.song and status != PLAYING:
+            title = ""  # browsers show another, paused tab for a moment while the next song loads
         if title and (title, artist) != self.song:
             skipped = finished = False  # neither when the time left is not known
-            if self.song and self.left_at and self.playing:
-                left = self.left_at[0] - (now - self.left_at[1])
+            left = self._left(now)
+            if self.song and left is not None and self.playing:
                 skipped = left > 8
                 finished = not skipped
-            self.song, self.left_at = (title, artist), None
+            self.song, self.left_at, self.before, self.clock = (title, artist), None, None, None
             self.e.track(title, artist, album, skipped=skipped, finished=finished)
         elif end > 0 and status == PLAYING:
-            self.left_at = end - position, now
+            self._watch_clock(now, position, end)
 
         if now < self.expect_until:
             return
@@ -57,9 +170,12 @@ class Follower:
                 self.e.resume()
         elif self.playing:
             # Players blink through "paused" while changing songs, so wait a moment.
+            # Browsers stay there until the next song has loaded.
+            left = self._left(self.pause_seen or now)
+            over = left is not None and left < 3 and not self.e.asked_at
             if self.pause_seen is None:
                 self.pause_seen = now
-            elif now - self.pause_seen >= 0.5:
+            elif now - self.pause_seen >= (5 if over else 0.5):
                 self.playing = False
                 if status == PAUSED and (self.e.asked_at or self.e.quiet_for() < 1.6):
                     self.e.pause()   # paused mid-song: stop straight away, keep what is stored
@@ -79,6 +195,10 @@ class MediaSession(threading.Thread):
         self.app = ""
         self.error = ""
         self.others = []
+        self.elsewhere = ""    # an app that plays, but not into the cable
+        self.wanted = None     # (another app to follow, since when)
+        self.programs, self.asked = None, 0.0
+        self.proven = ""       # the followed app, once it has been heard through the cable
 
     def run(self):
         try:
@@ -107,22 +227,58 @@ class MediaSession(threading.Thread):
                 sessions = list(manager.get_sessions())
                 names = [s.source_app_user_model_id for s in sessions]
                 self.others = names
-                pick = [s for s, n in zip(sessions, names)
-                        if any(p in n.lower() for p in PLAYERS)]
-                self.session = pick[0] if pick else None
                 now = time.monotonic()
+                players = {}  # one name can have several, so the one that plays counts
+                for s, n in zip(sessions, names):
+                    status = int(s.get_playback_info().playback_status)
+                    if n not in players or status == PLAYING:
+                        players[n] = status, s
+                app = self._follow(now, {n: status for n, (status, _) in players.items()})
+                self.session = players[app][1] if app in players else None
                 if self.session:
-                    self.app = self.session.source_app_user_model_id
                     await self._snapshot(self.session, now)
+                elif app in (self.programs or {}):
+                    self.f.by_ear(now, app, self.programs[app])
+                elif app:
+                    self.f.gone()
                 else:
                     self.f.update(now, "", "", "", 0)
                 self.error = ""
             except Exception as e:
-                self.error = f"Lost contact with Apple Music: {e}"
+                self.error = f"Lost contact with the music app: {e}"
                 log.debug("media poll", exc_info=True)
                 manager = None
                 await asyncio.sleep(1)
             await asyncio.sleep(0.2)
+
+    def _follow(self, now, players):
+        """The app to follow: a player, or the name of a program that Windows has no player for."""
+        if now - self.asked >= (0.15 if self.app and self.app not in players else 0.4):
+            self.programs, self.asked = cable.programs(), now
+        loud = [p for p, heard in (self.programs or {}).items() if heard]
+        app = choose(players, self.programs, self.app)
+        if not app:
+            app = self.app if self.app in loud or not loud else loud[0]
+        if app == self.app and loud:
+            self.proven = app
+        if app != self.app:
+            # A player that says it plays gets time to be heard again: it may be between two songs.
+            # So does one that is not there for a moment, before its sound is followed by ear.
+            if self.wanted is None or self.wanted[0] != app:
+                self.wanted = app, now
+            between = players.get(self.app) == PLAYING and self.app == self.proven
+            lost = self.app and self.app not in players and app not in players
+            if now - self.wanted[1] < (5 if lost else 2 if between else 0):
+                return self.app
+            log.info("following %s", name_of(app) if app else "nothing")
+            if self.app:
+                self.f.switch()
+            self.app = app
+        self.wanted = None
+        away = [a for a, status in players.items() if status == PLAYING and a != app and
+                plays_into(a, self.programs or {}) is False]
+        self.elsewhere = name_of(away[0]) if away and self.programs is not None else ""
+        return app
 
     async def _snapshot(self, s, now):
         props = await s.try_get_media_properties_async()

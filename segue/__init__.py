@@ -1,4 +1,4 @@
-"""Segue: beat-matched transitions for the Apple Music app on Windows."""
+"""Segue: beat-matched transitions for the music apps on Windows."""
 
-__version__ = "a0.5"  # a = alpha
+__version__ = "a0.18"  # a = alpha
 SR = 48000  # internal sample rate; every sample index in the package is at this rate

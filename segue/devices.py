@@ -1,4 +1,4 @@
-"""Sound devices: record what Apple Music sends to the virtual cable, play the mix."""
+"""Sound devices: record what the music app sends to the virtual cable, play the mix."""
 import logging
 import queue
 import threading

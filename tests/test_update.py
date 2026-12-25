@@ -120,6 +120,7 @@ def test_app_closes_for_the_patch_only_when_it_started():
     for starts in (True, False):
         seen = []
         a = ui.App.__new__(ui.App)
+        a.io = None
         a.updater = SimpleNamespace(state="ready", install=lambda: starts)
         a.ready = SimpleNamespace(is_set=lambda: False)
         a.close = lambda: seen.append("closed")

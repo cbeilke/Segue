@@ -176,6 +176,97 @@ def make_grid(raw, downs):
     return Beats(grid, down, conf, meter)
 
 
+def single_beats(raw, downs, near=0.13):
+    """One beat where the detector heard two in a row, such as a soft hit just before the real one."""
+    raw, downs = np.asarray(raw, float), np.asarray(downs, float)
+    twice = np.flatnonzero(np.diff(raw) < near)
+    if len(raw) < 12 or not len(twice):
+        return raw, downs
+    # the same one of the two is the real beat all the way through
+    kept = [np.delete(raw, twice + late) for late in (0, 1)]
+    raw = min(kept, key=lambda t: np.abs(np.diff(t) - np.median(np.diff(t))).mean())
+    downs = np.unique(raw[np.abs(downs[:, None] - raw).argmin(1)]) if len(downs) else downs
+    return raw, downs
+
+
+def whole_beats(raw, downs):
+    """Without the beats in between that the detector adds here and there, when it cannot decide
+    between a tempo and its double. As it was when that is not what is going on."""
+    raw, downs = np.asarray(raw, float), np.asarray(downs, float)
+    steps = np.diff(raw)
+    if len(raw) < 12:
+        return raw, downs
+    long = steps[steps > 1.6 * np.percentile(steps, 10)]
+    beat = np.median(long if len(long) >= 0.25 * len(steps) else steps)
+    halves = np.abs(steps / beat - 0.5) < 0.12
+    if halves.sum() < 2:
+        return raw, downs
+    step = beat / 2
+    for _ in range(3):
+        k = np.concatenate([[0], np.cumsum(np.maximum(1, np.round(steps / step)))])
+        step, zero = np.polyfit(k, raw, 1)
+    if np.abs(raw - zero - k * step).std() > 0.02 or abs(2 * step / beat - 1) > 0.05:
+        return raw, downs
+    # beats that stand alone say which half is the beat
+    alone = np.append(True, ~halves) & np.append(~halves, True)
+    side = int(np.sum(k[alone] % 2) > alone.sum() / 2)
+    keep = k % 2 == side
+    real = raw[keep & alone]
+    near = np.abs(downs[:, None] - real).min(1) < 0.03 if len(real) and len(downs) else np.zeros(len(downs), bool)
+    return raw[keep], downs[near] if near.sum() >= 2 else downs
+
+
+def steadiest(raw, downs, seconds):
+    """make_grid() for a passage that is not steady all the way: a quiet intro, or a detector that
+    changes its mind between a tempo and its double. The beat of the clearest 20 s is laid over the
+    rest, if the music keeps time like a machine and the rest does not speak against it."""
+    raw, downs = single_beats(raw, downs)
+    whole = make_grid(raw, downs)
+    if whole and whole.confidence >= 0.97 or len(raw) < 8:
+        return whole
+    clean = whole_beats(raw, downs)
+    if len(clean[0]) < len(raw):
+        g = make_grid(*clean)
+        if g and (whole is None or g.confidence > whole.confidence):
+            whole, (raw, downs) = g, clean
+            if whole.confidence >= 0.97:
+                return whole
+    raw, downs, best = np.asarray(raw, float), np.asarray(downs, float), None
+    for lo in np.arange(0, max(0.1, seconds - 14), 4):
+        inside = (raw >= lo) & (raw < lo + 20)
+        g = make_grid(raw[inside], downs[(downs >= lo) & (downs < lo + 20)]) if inside.sum() >= 12 else None
+        if g is None or g.confidence < 0.9:
+            continue
+        # follow it outwards from there, a little further each time, on beats and half beats
+        slope, zero, reach = g.period, g.times[0], [lo, lo + 20]
+        for _ in range(12):
+            near = (raw >= reach[0]) & (raw < reach[1])
+            k = np.round((raw - zero) / slope * 2) / 2
+            on = near & (np.abs(raw - zero - k * slope) < 0.1 * slope)
+            if on.sum() >= 8 and np.ptp(k[on]) > 4:
+                slope, zero = np.polyfit(k[on], raw[on], 1)
+            reach = [reach[0] - 5, reach[1] + 5]
+        k = np.round((raw - zero) / slope * 2) / 2
+        off = raw - zero - k * slope
+        on = np.abs(off) < 0.1 * slope
+        if abs(slope / g.period - 1) > 0.01 or on.sum() < 12 or off[on].std() > 0.015:
+            continue
+        score = g.confidence * (0.4 + 0.6 * float(on.mean()))
+        if best is None or score > best[0]:
+            best = score, slope, zero, g.meter, (lo, lo + 20)
+    if best is None or whole and best[0] <= whole.confidence:
+        return whole
+    score, slope, zero, meter, (lo, hi) = best
+    first = int(np.ceil(-zero / slope))
+    times = zero + slope * np.arange(first, int((seconds - zero) / slope) + 1)
+    k = np.round((downs - times[0]) / slope).astype(int)
+    on = np.abs(downs - times[0] - k * slope) < 0.15 * slope
+    clear = on & (downs >= lo) & (downs < hi)
+    k = k[clear if clear.sum() >= 3 else on]
+    down = int(np.bincount(k % meter, minlength=meter).argmax()) if len(k) else 0
+    return Beats(times, down, float(score), meter)
+
+
 def _onsets(mono, fps=100):
     hop = SR // fps
     _, _, z = stft(mono, SR, nperseg=2048, noverlap=2048 - hop, boundary="zeros")
@@ -226,17 +317,53 @@ def dsp_beats(x):
     return grid
 
 
+def attacks(x):
+    """How strongly something is struck, every 2.5 ms."""
+    hop = SR // 400
+    _, _, z = stft(x.mean(1), SR, nperseg=512, noverlap=512 - hop, boundary="zeros")
+    mag = np.log1p(100 * np.abs(z))
+    env = np.maximum(0, np.diff(mag, axis=1, prepend=mag[:, :1])).sum(0)
+    return np.convolve(env, np.hanning(7) / np.hanning(7).sum(), "same")
+
+
+def drum_lag(xa, ta, xb, tb, reach=0.03):
+    """Seconds by which the drums of B sit later on their beats than those of A do on theirs, from
+    the average attack around a beat. `ta` and `tb` are the beats in seconds. 0 when that is unclear."""
+    wide = np.arange(-28, 29)  # 70 ms either side
+
+    def around(x, times):
+        env = attacks(x)
+        at = np.round(np.asarray(times) * 400).astype(int)
+        at = at[(at > 30) & (at < len(env) - 30)]
+        if len(at) < 8:
+            return None
+        rows = env[at[:, None] + wide]
+        top = rows.max(1)
+        rows = rows[top > 0.35 * np.percentile(env, 98)]
+        if len(rows) < 8:
+            return None
+        y = (rows / rows.max(1, keepdims=True)).mean(0)
+        return y - y.mean()
+    a, b = around(xa, ta), around(xb, tb)
+    if a is None or b is None:
+        return 0.0
+    steps = np.arange(-int(reach * 400), int(reach * 400) + 1)
+    n, far = len(wide), steps[-1]
+    mid = a[far:n - far]
+    fit = np.array([np.corrcoef(mid, b[far + s:n - far + s])[0, 1] for s in steps])
+    i = int(fit.argmax())
+    if not fit[i] > 0.7 or i in (0, len(steps) - 1):
+        return 0.0
+    return float(steps[i] / 400)
+
+
 def refine_phase(x, grid, reach=0.045):
     """Slide the whole grid onto the actual attacks.
 
     The AI model works in 20 ms frames, so a song can sit a whole frame early or late. Two songs
     that disagree by that much sound like a flam, so measure attacks at 2.5 ms resolution.
     """
-    hop = SR // 400
-    _, _, z = stft(x.mean(1), SR, nperseg=512, noverlap=512 - hop, boundary="zeros")
-    mag = np.log1p(100 * np.abs(z))
-    env = np.maximum(0, np.diff(mag, axis=1, prepend=mag[:, :1])).sum(0)
-    env = np.convolve(env, np.hanning(7) / np.hanning(7).sum(), "same")
+    hop, env = SR // 400, attacks(x)
     shifts = np.arange(-reach, reach + 1e-9, hop / SR)
     t = np.arange(len(env)) * hop / SR
     inside = grid.times[(grid.times > reach) & (grid.times < len(x) / SR - reach)]
@@ -369,7 +496,9 @@ class Listener:
             if not weights.exists():
                 # Straight from Meta's server: the library's default route can stall without error.
                 fetch(STEM_URL, weights, "8726e21a")
-            (folder / "htdemucs.yaml").write_text("models: ['955717e8']\n")
+            index, text = folder / "htdemucs.yaml", "models: ['955717e8']\n"
+            if not index.exists() or index.read_text() != text:  # another Segue may be reading it
+                index.write_text(text)
             model = get_model("htdemucs", repo=folder).to(self.device).eval()
             self.benchmark(model)
             self.stem_model = model
@@ -390,7 +519,7 @@ class Listener:
         if self.beat_model is not None:
             try:
                 b, d = self.beat_model(x.mean(1), SR)
-                grid = make_grid(b, d)
+                grid = steadiest(b, d, len(x) / SR)
                 return refine_phase(x, grid) if grid else None
             except Exception as e:
                 log.warning("beat model failed on this passage: %s", e)

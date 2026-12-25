@@ -12,8 +12,9 @@ class Settings:
     source: str = ""
     speakers: str = ""
     lead: int = 60        # seconds of head start
-    max_blend: int = 24   # longest overlap in seconds
+    max_blend: int = 24   # longest overlap in seconds, 8 (short) to 40 (long)
     stems: bool = True
+    edm: bool = False     # look for drop to drop mixes without being asked
     off: list = field(default_factory=list)  # effects that are switched off; new ones start on
 
     @classmethod
@@ -21,7 +22,7 @@ class Settings:
         try:
             raw = json.loads((HOME / "settings.json").read_text("utf-8"))
             s = cls(**{f.name: raw[f.name] for f in fields(cls) if f.name in raw})
-            s.lead, s.max_blend = min(120, max(45, int(s.lead))), min(32, max(6, int(s.max_blend)))
+            s.lead, s.max_blend = min(240, max(45, int(s.lead))), min(40, max(8, int(s.max_blend)))
             s.off = [str(k) for k in s.off]
             return s
         except (OSError, ValueError, TypeError):

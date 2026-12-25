@@ -193,9 +193,11 @@ Section "Segue"
   CreateShortcut "$SMPROGRAMS\Segue\Segue.lnk" "$INSTDIR\Segue.exe"
   CreateShortcut "$SMPROGRAMS\Segue\Check Segue setup.lnk" "$INSTDIR\python\python.exe" '-E -s "$INSTDIR\Segue.pyw" check' "$INSTDIR\Segue.ico"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
-  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
-  IntFmt $0 "0x%08X" $0
-  WriteRegDWORD HKCU "${KEY}" "EstimatedSize" "$0"
+  !ifndef PATCH ; an update hardly changes the size, and measuring it can take minutes
+    ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+    IntFmt $0 "0x%08X" $0
+    WriteRegDWORD HKCU "${KEY}" "EstimatedSize" "$0"
+  !endif
   ${If} $Updating = 1
     SetAutoClose true
   ${EndIf}

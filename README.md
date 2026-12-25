@@ -1,21 +1,25 @@
-# Segue a0.5 (alpha 5)
+# Segue a0.18 (alpha 18)
 
-DJ-style transitions for the Apple Music app on Windows. Segue sits between Apple Music and
-your speakers. It listens about a minute ahead of you, works out where each song ends and the next
-begins, splits both into drums, bass, vocals and the rest, and mixes them. Everything runs on your PC, and no audio is saved to disk or uploaded.
+DJ-style transitions for Apple Music, YouTube Music, Spotify and other music apps on Windows. Segue
+sits between the music app and your speakers. It listens a minute or more ahead of you, works out where
+each song ends and the next begins, splits both into drums, bass, vocals and the rest, and mixes them.
+Everything runs on your PC, and no audio is saved to disk or uploaded.
+
+New here? [How to use Segue](docs/How%20to%20use%20Segue.pdf) is a five-page guide with every step, the
+settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a0.5-Setup.exe** from
+1. Download **Segue-a0.18-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
 2. Install **VB-CABLE** (free) from https://vb-audio.com/Cable/ and restart the PC. It is a virtual
-   sound device that carries Apple Music's sound to Segue and keeps it out of your speakers.
+   sound device that carries your music to Segue and keeps it out of your speakers.
 3. If Windows switched your default output to "CABLE Input", switch it back to your speakers.
-4. Play a song in Apple Music. Then open Windows Settings > System > Sound > Volume mixer and set
-   Apple Music's **output device** to **CABLE Input**. The music goes silent, which is right.
-5. In Apple Music's own settings, turn **Crossfade off**.
+4. Play a song in your music app. Then open Windows Settings > System > Sound > Volume mixer and set
+   that app's **output device** to **CABLE Input**. The music goes silent, which is right.
+5. In the music app's own settings, turn **Crossfade off**.
 6. Open **Segue** from the Start menu. If something is wrong, **Check Segue setup** in the Start
    menu tests each part and says what to fix.
 
@@ -27,25 +31,52 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
   *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.5-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.18-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
-- **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set Apple Music's
-  output device back to Default, or it stays silent.
+- **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
+  app's output device back to Default, or it stays silent.
 
 ## Use
 
-Open Segue, then play an album or playlist in Apple Music. After the head start, music begins.
+Open Segue, then play an album or playlist. After the head start, music begins.
 
-- **Pause in Segue** silences the speakers but lets Apple Music play on until the head start is
-  full, then stops it. Pausing in Apple Music, or with the media keys, stops it at once.
+Segue follows whichever app plays into the cable, so there is nothing to choose:
+- **Apple Music, Spotify and the YouTube Music desktop app** each have their own output device.
+- **A browser**, or a web app installed from one, has one output device for everything in it. All of its
+  sound then goes through Segue, also videos and advertisements.
+- **Apps that do not tell Windows what they play** are followed by ear: a silence of a second counts as
+  the end of a song. They show up as "Song 1", "Song 2", and *Mix to next* cannot move them on.
+- A video or DJ set that is one long recording is played as it is. There is no change to mix.
+
+- **Pause in Segue** silences the speakers but lets the music app play on until the head start is
+  full, then stops it. Pausing in the music app, or with the media keys, stops it at once.
 - **Mix to next** moves on as soon as the next song can be mixed in, usually 25 to 40 seconds.
-  Skipping in Apple Music does the same.
+  Skipping in the music app does the same.
+- **Drop to drop** is for dance music. The build-up of this song runs into the drop of the next one,
+  which lands on the beat where this song's own drop was due. Segue waits for a drop in this song, then
+  moves the music app on and listens for the first drop of the next song. It needs a steady beat in both,
+  tempos within 16%, and 80 seconds of head start. If it does not work out, the window says why and
+  the songs are mixed the ordinary way. Press the button again to cancel.
+- **EDM mode** is a switch to turn on while you listen to dance music. Segue then mixes drop to drop by
+  itself, whenever both songs have a drop and there is enough head start. You hear at least one full
+  drop of each song first. Songs without a drop are mixed the ordinary way.
+- **Listen first** records your playlist in silence, for as long as you like, and then plays a mix of it.
+  Because Segue knows every song by then, no drop comes too late, and it picks the drops that go together
+  best. The mix starts when the playlist ends or when you press *Play the mix*. With EDM mode off, the
+  songs are played whole. An hour takes about 0.7 GB of memory. Nothing is written to disk, and closing
+  Segue forgets it.
+
+A drop to drop mix leaves out the next song's intro, and that uses up about a minute of head start.
+With 90 seconds there is enough for one. The ordinary changes after it win it back over about seven
+songs, *Pause* does so at once, and a head start of up to 240 seconds in Settings allows several in a row.
 
 ## What it does at each change
 
-Songs whose tempos are within about 25% of each other (counting half and double time) share one
-beat. The tempo glides from the first song's to the second's, for up to 24 seconds:
+Nearly all songs with a steady beat share one beat for a while: about 24 seconds, or as long as you set
+in Settings. Within about 25% of each other (counting half and double time), the tempo glides from the
+first song's to the second's. Further apart, the old song's drums play on alone and move to the new
+tempo before the new song comes in. The styles are:
 
 | Style | What you hear |
 |---|---|
@@ -54,15 +85,18 @@ beat. The tempo glides from the first song's to the second's, for up to 24 secon
 | Echo out | The old song stops dead on a bar line and rings out over the new one |
 | Loop build | The old song is caught in a loop that shortens and climbs in pitch, then the new one drops |
 
-Songs further apart change on the bar line, with an effect across the join: **Echo out** (timed to
-the new song), **Loop build** (its tempo leads into the new song), **Reverb wash** (the old song
+Songs that cannot share a beat, mostly because one of them has no steady one, change on the bar line
+with an effect across the join: **Echo out** (timed to the new song), **Loop build** (its tempo leads into the new song), **Reverb wash** (the old song
 dissolves into a long reverb and the new one rises out of it), or **Tape stop** (the old song slows
 down like a record being switched off).
 
 Two more work inside the others. **Key shift** moves the old song by one or two semitones when that
 makes the chords fit, and **Tempo ride** allows the larger tempo differences.
 
-Segue picks the style that suits the two songs and avoids repeating the last few. A plain crossfade
+Where the old song has no beat that could play on, the **new beat comes first**: the drums of the new
+song start under the last bars of the old one, and the new song itself follows on that beat.
+
+Segue picks the style that suits the two songs, whatever was played before. A plain crossfade
 is left only for when the head start is too short for anything else, or the effects are off.
 Consecutive songs that run together on one album are left exactly as recorded, and so are
 interludes shorter than 20 seconds.
@@ -78,8 +112,9 @@ again. When there is no time to split two songs, Segue still uses the effects, o
 
 ## Settings
 
-- **Head start**: 45 to 120 seconds. Slower PCs need more to split songs in time.
-- **Longest blend**: 6 to 32 seconds. If you saved settings in a0.1, yours is still 16.
+- **Head start**: 45 to 240 seconds. Slower PCs need more to split songs in time.
+- **Transition length**: a slider from Short (about 8 seconds) through Medium (24) to Long (40). Long
+  works best with a head start of 90 seconds or more.
 - **Split songs into parts**: uses the Demucs model, an 84 MB download the first time Segue opens.
 - **Effects Segue may use**: untick any that you do not like.
 - **Updates**: Segue contacts GitHub only when you press *Check for updates*.
@@ -88,6 +123,41 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a0.18**: *Listen first* records a playlist and then mixes it with every song known. A bass line that
+  joins a quiet verse is no longer taken for the drop of a new song.
+- **a0.17**: drop to drop works with more songs: build-ups with triplets or without drums no longer hide
+  the beat, and a drop that comes soon is used when the next song has already begun. A browser that names
+  another tab, or nothing, between two songs no longer confuses Segue. A silence of more than eight
+  seconds, such as while another playlist loads, is taken out also when the song before it has no beat.
+- **a0.16**: works with any app that plays into the cable, such as YouTube Music, Spotify or a browser,
+  and changes over when another one starts.
+- **a0.15**: the drums of both songs meet more exactly: they could be about 15 ms apart. The new song's
+  own beat takes over where it comes in, instead of being held back, and the old beat no longer sounds
+  thin by itself or too loud under a quiet song. The beat is found in more songs, among them songs that
+  change their tempo away from the transition.
+- **a0.14**: the new song's beat can come in first, under the last bars of the old one. That needs no
+  head start, so more songs are laid over each other instead of changed with an effect. The beat is found
+  in more songs with a quiet intro, and more exactly. The head start sinks less over many songs, and
+  EDM mode fills it up again for the next drop to drop mix.
+- **a0.13**: the *Drop to drop* button and *EDM mode*. The head start can be up to 240 seconds.
+- **a0.12**: pressing *Mix to next* again and again no longer uses up the head start, after which
+  nothing was mixed any more.
+- **a0.11**: the style depends on the two songs only, no longer on what was played before. That gives
+  more part swaps, and filter sweeps where the chords of both songs fit well.
+- **a0.10**: songs with a long silence between them are mixed too when little head start is left.
+- **a0.9**: songs are still mixed when skipping has left little head start; a0.8 played most of them
+  straight through at about 30 s. Longer overlaps where the old song has no beat to loop, and shorter
+  build-ups in slow songs.
+- **a0.8**: *Mix to next* starts mixing from where you are, sooner, and repeats nothing of the old song.
+  Elsewhere, only a few seconds of the old song's beat are looped, so it no longer sounds as if that
+  song were starting again.
+- **a0.7**: much longer transitions. The old song's beat plays on under the new song, which is heard
+  once, from its start; it also covers fading endings and tempos that were too far apart before. A
+  slider in Settings goes from Short to Long. *Mix to next* no longer gets stuck when little head
+  start is left, and that head start is won back by itself.
+- **a0.6**: the next song is no longer heard starting twice. Segue uses its head start before it
+  repeats anything, repeats only drums and bass of an intro, and no longer leaves silence in the
+  repeat when the next song is slower.
 - **a0.5**: updates from GitHub, in Settings. *Mix to next* no longer gets stuck when it is pressed
   during a transition; interludes under 20 seconds are kept; saving settings no longer uses up more
   memory each time; a sound device that does not start is reported; no more errors in the log when
@@ -110,6 +180,7 @@ songs. `tests/live_linux.py` runs the whole app in real time on Linux with virtu
 `tools/render.py` renders the change between two songs in every style, to listen to.
 `installer/fetch.sh` and `installer/build.sh` build the Setup and the Patch, on Linux or in Git Bash
 on Windows.
+`docs/guide.html` is the source of the guide.
 `CLAUDE.md` holds the state of the project and its pitfalls.
 Beats: [Beat This!](https://github.com/CPJKU/beat_this). Stems:
 [Demucs](https://github.com/adefossez/demucs).

@@ -10,17 +10,18 @@ Songs that cannot share a beat change on the bar line, covered by an effect.
 
 The capture arrives at normal speed, so overlapping two songs by eight seconds uses up eight
 seconds of our head start. `budget` says how much may be spent. Loops cost nothing, and loops that
-carry on after the first song has ended win time back.
+carry on after the first song has ended win time back. Long overlaps come from the first song's
+drums and bass, which play on in a loop under the second song once the rest of the first has ended.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.ndimage import uniform_filter1d
-from scipy.signal import butter, sosfiltfilt
+from scipy.signal import butter, sosfilt, sosfiltfilt
 
 from . import SR
 from . import effects as fx
-from .analysis import harmony, level_db, solid_end
+from .analysis import drum_lag, harmony, level_db, solid_end
 from .effects import limit
 
 EFFECTS = {              # what can be switched off in Settings
@@ -29,13 +30,21 @@ EFFECTS = {              # what can be switched off in Settings
 MAX_STRETCH = 1.08       # tempo difference that any song can absorb
 MAX_RIDE = 1.26          # with "Tempo ride": each song covers part of the distance
 MAX_RIDE_MIX = 1.16      # the same when the songs could not be split into parts
+MAX_RIDE_LOOP = 1.45     # when only the old song has to cover it, before the new one enters
+MAX_RUSH = 1.36          # the same when that makes it faster, which sounds hurried sooner
+CLEAR = 0.9              # confidence that a part of a song needs when the whole has no steady beat
 MIN_CONFIDENCE = 0.45
 CLASH = 0.05             # harmony() below this sounds wrong when chords overlap
 MAX_PASSES = 2           # loops before the song moves on; with the real one, heard 3 times at most
+ENOUGH = 7.5             # seconds of overlap worth having without looping the new song's opening
 A_WINDOW = 45.0          # seconds of the outgoing song to study
 B_WINDOW = 26.0          # seconds of the incoming song to study
+LONGEST_LOOP = 8.2       # seconds of the old song's beat to loop; more sounds like it starts again
 PAD = int(0.1 * SR)
 _LOW = butter(2, 180, "low", fs=SR, output="sos")
+_THIN = butter(2, 1500, "low", fs=SR, output="sos")
+_HATS = butter(4, 5000, "low", fs=SR, output="sos")
+_EAR = butter(1, 200, "high", fs=SR, output="sos")
 
 
 @dataclass
@@ -46,6 +55,7 @@ class Splice:
     kind: str            # a key of EFFECTS, or "blend", "fade", "join", "skip"
     detail: str = ""
     b_at: int = 0        # sample within `audio` at which the new song takes over
+    note: str = ""       # what decided between the styles, for the log
 
     @property
     def drain(self):
@@ -62,26 +72,53 @@ class Pair:
     b_start: int
     earliest: int
     budget: int
+    spare: int = 0
+    last: int = 0
     floor_gap: int = 0
+    gain: int = 0
     max_blend: float = 24.0
     time_left: object = lambda s0: 1e9
     a_stems: tuple = None
     effects: tuple = tuple(EFFECTS)
-    recent: tuple = ()       # styles used lately, newest first
+    leaving: bool = False    # the listener asked to move on
+    a_start: int = 0
     a_lo: int = 0
     a: np.ndarray = None
     b: np.ndarray = None
     ga: object = None
     gb: object = None
     solid: float = 0.0
+    b_stems: dict = None     # parts of the start of B, once separated
+    why: str = ""            # why the songs could not be laid over each other, for the log
+
+    def hurry(self, seconds):
+        """Let A end this long after `earliest` at the latest. What is left out is not to be paid for
+        like an overlap."""
+        end = min(self.a_end, self.earliest + int(seconds * SR))
+        self.budget += self.a_end - end
+        self.a_end = end
+        if self.a is not None:
+            self.a = self.a[:max(0, end - self.a_lo)]
+            self.solid = solid_end(self.a)
 
     def study(self):
         tl = self.timeline
-        self.a_lo = max(tl.tail, int(self.a_end - A_WINDOW * SR))
+        self.a_lo = max(tl.tail, min(self.a_start, self.a_end), int(self.a_end - A_WINDOW * SR))
         self.a = tl.get(self.a_lo, self.a_end)
-        self.b = tl.get(self.b_start, min(tl.head, self.b_start + int(B_WINDOW * SR)))
+        self.b = tl.get(self.b_start, min(tl.head, self.b_start + int(
+            max(B_WINDOW, self.max_blend + 6) * SR)))
         self.ga = self.listener.beats(self.a) if len(self.a) > 8 * SR else None
         self.gb = self.listener.beats(self.b) if len(self.b) > 8 * SR else None
+        # a song that changes its tempo is as good as steady when it does so away from the change
+        near = int(B_WINDOW * SR)
+        if len(self.a) > near + 2 * SR and not self.steady(self.ga):
+            g = self.listener.beats(self.a[-near:])
+            if g is not None and g.confidence >= CLEAR:
+                self.a_lo, self.a, self.ga = self.a_lo + len(self.a) - near, self.a[-near:], g
+        if len(self.b) > near + 2 * SR and not self.steady(self.gb):
+            g = self.listener.beats(self.b[:near])
+            if g is not None and g.confidence >= CLEAR:
+                self.b, self.gb = self.b[:near], g
         self.solid = solid_end(self.a)
         return self
 
@@ -93,8 +130,9 @@ class Pair:
         x = self.timeline.get(lo, min(hi, self.a_end))
         return np.pad(x, ((0, hi - lo - len(x)), (0, 0)))
 
-    def split(self, lo, hi, b_need):
-        """Both songs as parts: A between two samples and the first b_need samples of B.
+    def split(self, lo, hi, b_need, due=None):
+        """Both songs as parts: A between two samples and the first b_need samples of B. `due` is the
+        sample at which the result starts to play, if that is later than lo.
 
         (None, None) when there is no model or no time to run it.
         """
@@ -103,8 +141,9 @@ class Pair:
             return None, None
         ready = self.a_stems is not None and self.a_stems[0] <= lo and \
             min(hi, self.a_end) <= self.a_stems[0] + len(self.a_stems[1]["bass"])
-        cost = (b_need + (0 if ready else hi - lo)) / SR / max(L.stem_speed, 1e-3)
-        if cost * 1.3 + 5 > self.time_left(lo):  # 5 s: rendering the effects afterwards
+        b_ready = self.b_stems is not None and b_need <= len(self.b_stems["bass"])
+        cost = ((0 if b_ready else b_need) + (0 if ready else hi - lo)) / SR / max(L.stem_speed, 1e-3)
+        if cost * 1.3 + 5 > self.time_left(due or lo):  # 5 s: rendering the effects afterwards
             return None, None
         if ready:
             i = lo - self.a_stems[0]
@@ -112,17 +151,16 @@ class Pair:
             sa = {k: np.pad(v, ((0, hi - lo - len(v)), (0, 0))) for k, v in sa.items()}
         else:
             sa = L.stems(self.a_audio(lo, hi))
-        return sa, L.stems(self.b[:b_need]) if b_need else None
+            self.a_stems = lo, sa
+        if b_need and not b_ready:
+            self.b_stems = L.stems(self.b[:b_need])
+        return sa, {k: v[:b_need] for k, v in self.b_stems.items()} if b_need else None
 
     def on(self, name):
         return name in self.effects
 
     def pick(self, scores):
-        """Styles from most to least suitable. Recently used ones step back, so that a session does
-        not repeat itself."""
-        for i, name in enumerate(self.recent[:3]):
-            if name in scores:
-                scores[name] -= (0.45, 0.25, 0.12)[i]
+        """Styles from most to least suitable for these two songs, whatever was played before."""
         return sorted((k for k in scores if self.on(k)), key=lambda k: -scores[k])
 
 
@@ -131,17 +169,43 @@ def make_transition(timeline, listener, a_end, b_start, earliest, budget, **kw):
 
     earliest   first sample of A that has not been played and may still be altered
     budget     samples of head start that may be spent
+    spare      the same when there is no beat of A to loop, so that nothing else makes it longer
+    last       the same when the songs would not be mixed at all otherwise
     floor_gap  samples by which the head start is below where it should be; asks for extra loops
+    gain       samples of head start to win back, if a bar or more of the beat alone can do it
     time_left  seconds until a transition starting at a given sample is needed
     a_stems    (first sample, parts) already separated from the end of A, if there was time
     effects    keys of EFFECTS that may be used
-    recent     styles used lately, newest first
+    leaving    the listener asked to move on: start at `earliest`, and repeat nothing of A
+    a_start    first sample of A, so that the song before it is not studied
     Returns None when the best thing to do is leave the audio alone.
     """
-    p = Pair(timeline, listener, int(a_end), int(b_start), int(earliest), int(budget), **kw).study()
+    p = Pair(timeline, listener, int(a_end), int(b_start), int(earliest), int(budget), **kw)
+    if p.leaving:
+        p.hurry(24)
+    p.study()
     gb, ratio = _match(p)
-    s = gb and _overlap(p, gb, ratio)
-    return s or _change(p) or _fade(p)
+    # an overlap under 4 bars is over before it is noticed, so an effect on the bar line goes first
+    s = gb and _overlap(p, gb, ratio, 4)
+    apart = "" if s else f"not on one beat: {_apart(p, gb)}"
+    if not s and p.leaving:  # the effects need two bars
+        p.hurry(3 * p.ga.meter * p.ga.period + 0.5 if p.steady(p.ga) else 6)
+    s = s or _change(p) or (gb and _overlap(p, gb, ratio, 2)) or _fade(p)
+    while s is None and p.budget < p.last:  # no more than it takes to close the gap
+        p.budget = min(p.last, max(p.budget, 0) + int(2.5 * SR))
+        s = _change(p) or _fade(p)
+    if s and apart:
+        s.note = apart
+    return s
+
+
+def _apart(p, gb):
+    songs = [name for name, g in (("old", p.ga), ("new", p.gb)) if not p.steady(g)]
+    if songs:
+        return f"no steady beat in the {' and the '.join(songs)} song"
+    if p.ga.meter != p.gb.meter:
+        return "bars of different length"
+    return p.why or "too little room" if gb else "tempos too far apart"
 
 
 def _match(p):
@@ -150,10 +214,12 @@ def _match(p):
     if not p.steady(ga) or not p.steady(gb) or ga.meter != gb.meter:
         return None, 0
     options = [g for g in (gb, gb.halved(), gb.doubled()) if len(g.times) >= 4]
-    g = min(options, key=lambda g: abs(np.log(g.period / ga.period)))
+    # between a slower and a faster beat that are about as far away, take the slower one
+    g = min(options, key=lambda g: abs(np.log(g.period / ga.period)) * (1.2 if g.period < ga.period else 1))
     ratio = float(np.exp(abs(np.log(g.period / ga.period))))
     most = MAX_STRETCH if not p.on("ride") else \
-        MAX_RIDE_MIX if p.listener.stem_model is None else MAX_RIDE
+        MAX_RIDE_MIX if p.listener.stem_model is None else \
+        MAX_RIDE_LOOP if g.period > ga.period else MAX_RUSH
     return (g, ratio) if ratio <= most else (None, ratio)
 
 
@@ -170,10 +236,220 @@ class Layout:
     out: np.ndarray      # output time (s) of every beat until B is alone and at its own tempo
     lead_in: int         # beats spent on loops
     k_end: int           # beat of B at the end of `out`
+    own: int = 0         # bars of the overlap in which A plays as recorded; below 0, bars of the
+                         # loop alone before B enters, which win head start back
+    bed: int = 0         # bars per loop of the parts of A that play on after that, or 0
+    ks: int = 0          # beat of A at which that loop ends
+    turn: int = 0        # beat of the overlap from which it plays; negative if it starts before B
+    pre: int = 0         # bars of A alone, at the start of `out`, before B enters
+    parts: tuple = ()    # the parts that are looped
+    seed: tuple = ()     # (beat, bars) of B's drums that play in a loop before B itself, or nothing
+    enter: int = 0       # bar at which B itself starts, if they do
+    take: int = 0        # bar at which its own drums take over from the loop, or `bars` if they do not
 
 
-def _layout(p, gb, ratio):
-    """The longest overlap that the head start and the captured audio allow."""
+def _bed(p):
+    """(beat, bars, parts): where in A the last steady groove ends, how many bars of it can be looped,
+    and what to loop: drums and bass, or everything but the voice where there are no drums."""
+    ga, m = p.ga, p.ga.meter
+    if p.listener.stem_model is None:
+        return None
+    top = int(np.floor((ga.index(p.solid) + 0.35 - ga.down) / m) * m + ga.down)
+    ks = np.arange(top - 14 * m, top + 1, m)
+    ks = ks[ga.at(ks) * SR > 2 * PAD]
+    if len(ks) < 3:
+        return None
+    at = p.a_lo + (ga.at(ks) * SR).astype(int)
+    sa, _ = p.split(int(at[0]) - PAD, int(at[-1]) + PAD, 0, max(int(at[0]), p.earliest))
+    if sa is None:
+        return None
+    beats = p.a_lo + (ga.at(np.arange(ks[0], ks[-1] + 1)) * SR).astype(int) - at[0] + PAD
+    at = at - at[0] + PAD
+
+    def level(x, at):
+        return np.array([10 * np.log10((x[a:b] ** 2).mean() + 1e-12) for a, b in zip(at[:-1], at[1:])])
+
+    def even(x):
+        """Bars that keep going on every beat. A last hit that dies away would pump in a loop."""
+        lv = level(x, beats).reshape(-1, m)
+        return lv.min(1) > lv.max() - 16
+    mix, rhythm = sum(sa.values()), sa["drums"] + sa["bass"]
+    tune = mix - sa["vocals"]
+    lv = level(mix, at)
+    loud, top = lv > lv.max() - 6, lv.max()
+    for good, parts in (
+            (loud & even(rhythm) & (level(sa["drums"], at) > max(-42, top - 18)), ("drums", "bass")),
+            (loud & even(tune) & (level(tune, at) > max(-42, top - 8)), ("drums", "bass", "other"))):
+        most = 4 if 4 * m * ga.period <= LONGEST_LOOP and "other" not in parts else 2
+        short = None
+        for end in range(len(good), max(1, len(good) - 6), -1):  # what stopped long ago is over
+            run = 0
+            while run < min(most, end) and good[end - 1 - run]:
+                run += 1
+            if run >= most:
+                return int(ks[end]), most, parts
+            if run >= 2 and not short:
+                short = int(ks[end]), 2, parts
+        if short:
+            return short
+    return None
+
+
+def _seed(p, gb, k0):
+    """(beat, bars, first): B's first steady bars of drums, to be looped before B enters, and how many
+    bars after its start its drums come in. None if what was heard so far has no such bars."""
+    m = gb.meter
+    if p.listener.stem_model is None:
+        return None
+    lo = max(p.a_lo, p.a_end - int(p.max_blend * SR)) - PAD
+    if p.split(lo, p.a_end, len(p.b), p.earliest)[0] is None:
+        return None
+    last = int((gb.index(len(p.b) / SR - 0.3) - k0) // m)  # whole bars
+    if last < 2:
+        return None
+    beats = (np.maximum(gb.at(k0 + np.arange(last * m + 1)), 0) * SR).astype(int)
+
+    def level(x, at):
+        return np.array([10 * np.log10((x[a:b] ** 2).mean() + 1e-12) for a, b in zip(at[:-1], at[1:])])
+    drums = p.b_stems["drums"]
+    lv, mix = level(drums, beats[::m]), level(p.b, beats[::m])
+    there = lv > max(-42, mix.max() - 18)
+    halves = np.interp(np.arange(2 * last * m + 1) / 2, np.arange(len(beats)), beats).astype(int)
+    bar = level(drums, halves).reshape(last, -1)  # the pattern of each bar, by its eighths
+    bar = np.maximum(bar, bar.max(1, keepdims=True) - 30)
+    hits = np.sort(bar, 1)[:, -3] > bar.max(1) - 14  # more than one hit that rings out
+    most = 4 if 4 * m * gb.period <= LONGEST_LOOP else 2
+    for bars in dict.fromkeys((most, 2)):
+        for k in range(last - bars + 1):
+            # the bars of one groove are alike; a fill or a break is not
+            x = bar[k:k + bars]
+            if (there & hits)[k:k + bars].all() and np.abs(x - np.roll(x, 1, 0)).mean(1).max() < 4:
+                return k0 + k * m, bars, int(np.flatnonzero(there)[0])
+    return None
+
+
+def _seed_layout(p, gb, ratio):
+    """B's beat comes in first, under the last bars of A, and B itself starts when A has ended. That
+    needs no head start at all. Bars of the beat alone between the two songs win some back."""
+    ga, m, have = p.ga, p.ga.meter, len(p.b) / SR
+    k0 = int(np.ceil((gb.index(0.0) - 0.2 - gb.down) / m) * m + gb.down)
+    seed = _seed(p, gb, k0)
+    if seed is None:
+        p.why = "no steady drums at the start of the new song"
+        return None
+    kg, loop, first = seed
+    ends = []
+    for t in (len(p.a) / SR, p.solid):
+        k = int(np.floor((ga.index(t) + 0.35 - ga.down) / m) * m + ga.down)
+        if k not in ends:
+            ends.append(k)
+    now = int(np.ceil((ga.index((max(p.earliest, p.a_lo) - p.a_lo + 2 * PAD) / SR) - ga.down) / m) * m +
+              ga.down)
+    least = 6 if ratio > MAX_RIDE else 4  # bars in which the tempo moves
+    # the beat plays on under a start without drums, but not for so long that it becomes another song
+    more = first if first <= 8 else 4
+    while more and float(gb.at(k0 + more * m)) + 1 > have:
+        more -= 1
+    if float(gb.at(k0 + more * m)) + 1 > have:
+        p.why = "too little of the new song heard"
+        return None
+    fits = [own for own in (12, 8, 6, 4) if own >= least and own * m * ga.period <= max(9, 0.6 * p.max_blend)]
+    p.why = "too little of the old song left"
+    rests = (0, 1)
+    if p.gain > 0:
+        rests = (2, 1, 0)
+    if p.floor_gap > 0 and not p.leaving:
+        rests = ((4,) if p.floor_gap > 12 * SR and 4 * m * gb.period <= LONGEST_LOOP else ()) + (2, 1, 0)
+    for own in fits or [least]:
+        for alone in rests:
+            for kx in ends if not p.leaving else [now + own * m] if now + own * m <= max(ends) else []:
+                s0 = p.a_lo + int(round(float(ga.at(kx - own * m)) * SR))
+                if s0 - PAD < max(p.earliest, p.a_lo):
+                    continue
+                enter, out = own + alone, [0.0]
+                glide = min(own, 8) * m
+                for i in range((enter + more) * m):
+                    w = float(np.clip((i + 0.5 - (own * m - glide)) / glide, 0, 1))
+                    w = w * w * (3 - 2 * w)
+                    j, k = k0 + max(0, i - enter * m), min(kx - own * m + i, kx - 1)
+                    out.append(out[-1] + float(ga.at(k + 1) - ga.at(k)) * (1 - w) +
+                               float(gb.at(j + 1) - gb.at(j)) * w)
+                out, k_end = np.array(out), k0 + more * m
+                unheard = p.a_end - p.a_lo - float(ga.at(kx)) * SR if p.leaving else 0
+                p.why = "too little head start"
+                if p.b_start + gb.at(k_end) * SR - s0 - out[-1] * SR - unheard <= max(p.budget, 0):
+                    p.why = ""
+                    return Layout(s0, kx, enter + more, 0, 0, k0, out, 0, k_end, own, seed=(kg, loop),
+                                  enter=enter, take=enter + (first if first <= more else more))
+    return None
+
+
+def _long_layout(p, gb, ratio, bed):
+    """The longest overlap in which B plays once, from its start. A plays on in a loop of its last
+    bars for as long as the head start cannot pay for, or a little longer to win some back. None if
+    even that does not fit.
+
+    Before B enters, A may need `pre` bars: for the loop to carry a fading end, and for the tempo to
+    move towards B's while only A is there to be stretched.
+    """
+    ga, m, have = p.ga, p.ga.meter, len(p.b) / SR
+    k0 = int(np.ceil((gb.index(0.0) - 0.2 - gb.down) / m) * m + gb.down)
+    ks, loop, parts = bed
+    ends = []
+    for t in (len(p.a) / SR, p.solid):
+        k = int(np.floor((ga.index(t) + 0.35 - ga.down) / m) * m + ga.down)
+        if k >= ks and k not in ends:
+            ends.append(k)
+    far = ratio > MAX_RIDE
+    ride = 0 if ratio <= MAX_STRETCH else 6 if far else 4
+    most = 24 if ratio <= MAX_STRETCH else 8  # bars of A as recorded, which may be sung
+    for budget in (-p.gain, -2 * p.gain // 3, -p.gain // 3, p.budget) if p.gain > 0 else (p.budget,):
+        lay = _long_layout_for(p, gb, bed, k0, ends, far, ride, most, have, budget)
+        if lay:
+            return lay
+    return None
+
+
+def _long_layout_for(p, gb, bed, k0, ends, far, ride, most, have, budget):
+    ga, m, (ks, loop, parts) = p.ga, p.ga.meter, bed
+    for n in (24, 16, 12, 8, 6) + ((4,) if p.floor_gap > 0 else ()):
+        if float(gb.at(k0 + n * m)) + 0.5 > have or n * gb.period * m > 1.05 * p.max_blend:
+            continue
+        alone = (-4, -2) if 4 * m * ga.period <= LONGEST_LOOP else (-2,)
+        ways = alone + (0, 1, 2) if p.floor_gap > 0 else (n, 12, 8, 6, 4, 3, 2, 1, 0, -2)
+        for own in [o for o in ways if o <= min(n, most)]:
+            for kx in ends:
+                looped = own < n
+                turn = own * m - (kx - ks) if looped else n * m
+                need = max(0, -(-(m - turn) // m))
+                for pre in sorted({max(need, ride), need}, reverse=True):
+                    first = kx - (own + pre) * m
+                    if pre > 10 or far and pre < ride or ga.at(first) * SR < 2 * PAD:
+                        continue
+                    s0 = p.a_lo + int(round(float(ga.at(first)) * SR))
+                    if s0 - PAD < p.earliest:
+                        continue
+                    out, glide = [0.0], min(n + pre, 8) * m
+                    for i in range((pre + n) * m):
+                        w = min(1.0, (i + 0.5) / glide)
+                        w = w * w * (3 - 2 * w)
+                        k = first + i
+                        if i >= (pre + own) * m:
+                            k = ks - loop * m + (i - pre * m - turn) % (loop * m)
+                        b = k0 + max(0, i - pre * m)
+                        out.append(out[-1] + float(ga.at(k + 1) - ga.at(k)) * (1 - w) +
+                                   float(gb.at(b + 1) - gb.at(b)) * w)
+                    out = np.array(out)
+                    if p.b_start + float(gb.at(k0 + n * m)) * SR - s0 - out[-1] * SR <= budget:
+                        return Layout(s0, kx, n, 0, 0, k0, out, 0, k0 + n * m, own,
+                                      loop if looped else 0, ks, turn, pre, parts)
+    return None
+
+
+def _layout(p, gb, ratio, least=2, max_loop=8):
+    """The longest overlap that the head start and the captured audio allow. Looping B's opening
+    makes it free, but the listener may notice the song starting twice. So loops are for when the
+    head start cannot pay for ENOUGH seconds, and never outlast A."""
     ga, m, have = p.ga, p.ga.meter, len(p.b) / SR
     bar = m * ga.period
     # first downbeat of B (a little slack, because the song may start right on it)
@@ -184,13 +460,18 @@ def _layout(p, gb, ratio):
         k = int(np.floor((ga.index(t) + 0.35 - ga.down) / m) * m + ga.down)
         if k not in ends:
             ends.append(k)
+    now = int(np.ceil((ga.index((max(p.earliest, p.a_lo) - p.a_lo + 2 * PAD) / SR) - ga.down) / m) * m +
+              ga.down)
     longest = 16 if ratio <= MAX_STRETCH else 8
     if p.listener.stem_model is None and \
             harmony(p.a[-20 * SR:], p.b[:20 * SR]).get(0, 1) < CLASH:
         longest = 4  # with separate parts, clashing chords can simply be kept apart
-    lengths = [n for n in (16, 12, 8, 6, 4, 2) if n <= longest and n * bar <= p.max_blend]
-    loops = [n for n in (8, 4, 2) if d0 + n * bar < have and level_db(
-        p.b[int(d0 * SR):int((d0 + n * bar) * SR)], 0.5).mean() >= -42]  # too quiet to loop
+    lengths = [n for n in (16, 12, 8, 6, 4, 2) if least <= n <= longest and n * bar <= p.max_blend]
+    loops = []
+    for n in (n for n in (8, 6, 4, 2) if n <= max_loop):
+        end = float(gb.at(k0 + n * m))  # in B's own tempo: a loop past the capture is silent
+        if end + 0.3 < have and level_db(p.b[int(d0 * SR):int(end * SR)], 0.5).mean() >= -42:
+            loops.append(n)
 
     def beats_out(kx, n, lead_in):
         """The tempo glides from A's to B's own over the overlap."""
@@ -204,28 +485,26 @@ def _layout(p, gb, ratio):
             out.append(out[-1] + ours * (1 - w) + theirs * w)
         return np.array(out)
 
-    # The longest overlap wins. Within one length, loop as little as the budget allows, unless the
-    # head start needs rebuilding, when as many looped bars as possible come first.
-    for n in lengths:
-        looped = [(loop, c) for loop in loops for c in range(1, MAX_PASSES + 1) if loop * c <= n + 4]
-        if p.floor_gap > 0:
-            ways = sorted(looped, key=lambda w: (-w[0] * w[1], w[1]))
-        else:
-            ways = [(0, 0)] + sorted(looped, key=lambda w: (w[0] * w[1], w[1]))
-        if p.floor_gap > 0 and n == 2:
-            ways.append((0, 0))
-        for loop, c in ways:
-            for kx in ends:
-                s0 = p.a_lo + int(round(float(ga.at(kx - n * m)) * SR))
-                if s0 - PAD < max(p.earliest, p.a_lo):
-                    continue
-                lead_in = loop * c * m
-                out = beats_out(kx, n, lead_in)
-                k_end = k0 + len(out) - 1 - lead_in
-                if float(gb.at(k_end)) + 0.5 > have:
-                    continue
-                if p.b_start + gb.at(k_end) * SR - s0 - out[-1] * SR <= p.budget:
-                    return Layout(s0, kx, n, loop, c, k0, out, lead_in, k_end)
+    # In each group the longest overlap wins, with as few looped bars as the budget allows.
+    plain = [(n, 0, 0) for n in lengths]
+    looped = [(n, loop, c) for n in lengths for loop, c in sorted(
+        ((loop, c) for loop in loops for c in range(1, MAX_PASSES + 1) if loop * c <= n),
+        key=lambda w: (w[0] * w[1], w[1]))]
+    for n, loop, c in [w for w in plain if w[0] * bar >= ENOUGH] + looped + \
+            [w for w in plain if w[0] * bar < ENOUGH]:
+        # when moving on, from where the listener is instead of up to the end
+        for kx in ends if not p.leaving else [now + n * m] if now + n * m <= max(ends) else []:
+            s0 = p.a_lo + int(round(float(ga.at(kx - n * m)) * SR))
+            unheard = p.a_end - p.a_lo - float(ga.at(kx)) * SR if p.leaving else 0
+            if s0 - PAD < max(p.earliest, p.a_lo):
+                continue
+            lead_in = loop * c * m
+            out = beats_out(kx, n, lead_in)
+            k_end = k0 + len(out) - 1 - lead_in
+            if float(gb.at(k_end)) + 0.5 > have:
+                continue
+            if p.b_start + gb.at(k_end) * SR - s0 - out[-1] * SR - unheard <= p.budget:
+                return Layout(s0, kx, n, loop, c, k0, out, lead_in, k_end, n)
     return None
 
 
@@ -242,9 +521,35 @@ class Desk:
 
     def __init__(self, p, gb, lay):
         ga, m = p.ga, p.ga.meter
-        self.p, self.m, self.n = p, m, lay.bars
-        self.beats = lay.out * SR
+        self.p, self.m, self.n, self.lay = p, m, lay.bars, lay
+        e = lay.pre * m
+        whole_out = lay.out * SR
+        self.pre = int(round(whole_out[e]))  # samples of A alone before the overlap
+        self.beats = whole_out[e:] - whole_out[e]
         self.body = int(round(self.beats[-1]))
+        self.bed, self.own = bool(lay.bed), max(0, lay.own)
+        first, lo = lay.kx - lay.own * m, lay.s0 - PAD
+        if self.bed:  # the recording rings on after its last bar, over the loop
+            over = min(self.n * m, max(lay.own * m, int(np.ceil(ga.index(len(p.a) / SR))) - first))
+            loop = lay.bed * m
+            groove = [(0, e + lay.turn, first - e)] + [
+                (i, min(i + loop, e + self.n * m), lay.ks - loop)
+                for i in range(e + lay.turn, e + self.n * m, loop)]
+            lo = min(lo, p.a_lo + int(float(ga.at(lay.ks - loop)) * SR) - PAD)
+        else:
+            over = self.n * m
+        whole = [(0, e + over, first - e)]
+        hi = p.a_lo + int(float(ga.at(first + over)) * SR) + PAD
+        b_need = int(float(gb.at(max(lay.k0 + lay.loop * m, lay.k_end, lay.seed[0] + lay.seed[1] * m
+                                     if lay.seed else 0))) * SR)
+        sa, sb = p.split(lo, hi, min(len(p.b), b_need + PAD), lay.s0 - PAD)
+        self.ai = sa is not None
+        self.lag = 0.0
+        if self.ai:  # each grid follows its whole song; here only the drums have to meet
+            k_b = lay.seed[0] + np.arange(lay.seed[1] * m) if lay.seed else np.arange(lay.k0, lay.k_end + 1)
+            self.lag = drum_lag(sa["drums"], ga.at(np.arange(first + over)) + (p.a_lo - lo) / SR,
+                                sb["drums"], gb.at(k_b))
+            gb = replace(gb, times=gb.times + self.lag)
         b_out = max(0, int(round(float(gb.at(lay.k_end)) * SR)))
         self.tail = min(4 * SR, len(p.b) - b_out - SR // 10)
         self.total = self.body + self.tail
@@ -253,28 +558,27 @@ class Desk:
         self.rest = p.b[b_out:b_out + self.tail]
         # the moment before `rest`, to fade into it
         self.seam = p.b[max(0, b_out - int(0.03 * SR)):b_out]
-        k_a = np.arange(lay.kx - self.n * m, lay.kx + 1)
-        a_src = ga.at(k_a) * SR + p.a_lo
-        lo, hi = lay.s0 - PAD, int(a_src[-1]) + PAD
-        b_need = int(float(gb.at(lay.k0 + max(lay.loop * m, len(lay.out) - 1 - lay.lead_in))) * SR)
-        sa, sb = p.split(lo, hi, min(len(p.b), b_need + PAD))
-        self.ai = sa is not None
-        self.shift, self.clash = 0, False
+        self.shift, self.clash, self.fit = 0, False, 0.5
         if self.ai:
             self._harmony(sa, {k: v[int(max(0, gb.at(lay.k0)) * SR):] for k, v in sb.items()})
         else:
             sa, sb = {"mix": p.a_audio(lo, hi)}, {"mix": p.b[:b_need + PAD]}
+        self.groove = self._groove(sb, gb, lay) if self.ai and lay.loop else 0
+        self.melody_repeats = self.groove < lay.loop
 
-        glide = np.clip(np.arange(len(k_a)) / (2 * m), 0, 1) * self.shift
-        a_out = self.beats[:len(k_a)]
-        self.a = {}
-        for name, x in sa.items():
-            y = np.zeros((self.total, 2), np.float32)
-            if np.abs(x).max() > 1e-4:
-                part = fx.render(x, a_src - lo, a_out, None if name == "drums" else glide,
-                                 name == "other", 0.004 if name == "drums" else 0.012)
-                y[:len(part)] = part
-            self.a[name] = y
+        glide = np.clip(np.arange(-e, self.n * m + 1) / (2 * m), 0, 1) * self.shift
+        a = {name: self._outgoing(name, x, groove if name in lay.parts and self.bed else whole,
+                                  whole_out, glide, lambda k: ga.at(k) * SR + p.a_lo - lo)
+             for name, x in sa.items()}
+        if self.bed:
+            a = self._lift(a, int(whole_out[max(0, e + lay.turn)]))
+        self.before = sum(a.values())[:self.pre]
+        self.a = {name: x[self.pre:] for name, x in a.items()}
+        # the bar at which B's chords take over from A's
+        self.mid = self.n // 2
+        if self.bed and self.clash:
+            self.mid = max(1, min(self.n - 1, self.own + 1))
+            self.a["bass"] *= self.curve((self.mid - 1, 1), (self.mid, 0))
         self.b = {name: self._incoming(name, x, gb, lay) for name, x in sb.items()}
         if not self.ai:  # stand-ins for the parts: the bass, and everything above it
             for song in (self.a, self.b):
@@ -282,26 +586,140 @@ class Desk:
                 song["bass"] = sosfiltfilt(_LOW, x, axis=0).astype(np.float32)
                 song["other"] = x - song["bass"]
         self.loud = {id(song): self._levels(song) for song in (self.a, self.b)}
+        if self.bed:
+            self._ride()
+        self.seed = self._seeded(sb["drums"], gb, lay) if lay.seed and self.ai else None
+
+    def _lift(self, a, at):
+        """A's loop, which starts at sample `at`, a little louder where it is much thinner than the full
+        song was: from there on the beat has to carry the music."""
+        def level(x):  # of every second, as the ear hears it, which is less keen on deep bass
+            n = len(x) // SR
+            x = sosfilt(_EAR, x[:n * SR], axis=0).reshape(n, -1)
+            return 10 * np.log10((x ** 2).mean(1) + 1e-12) if n else np.full(1, -99.0)
+        bar, mix = int(self.beats[self.m]), sum(a.values())
+        full, loop = np.percentile(level(self.p.a), 60), level(mix[at + bar:at + 5 * bar]).mean()
+        up = float(np.clip(full - 3 - loop, 0, 4))
+        if up < 0.5 or loop < -50:
+            return a
+        fader = 10 ** (np.interp(np.arange(len(mix)), [at, at + bar], [0, up]) / 20)
+        return {name: x * fader[:, None].astype(np.float32) for name, x in a.items()}
+
+    def _ride(self):
+        """The loop comes down little by little when it is much louder than the song it plays under."""
+        start = min(self.own, self.n - 1)
+        under = self.loud[id(self.a)]["mix"][start:]
+        song = self.loud[id(self.b)]["mix"][start:]
+        late = len(song) // 2
+        down = float(np.clip(np.median(under[late:]) - np.median(song[late:]) - 4, 0, 9))
+        if down < 1:
+            return
+        fader = 10 ** (np.interp(np.arange(self.total), self.at([start, self.n - 1]), [0, -down]) / 20)
+        for name, x in self.a.items():
+            self.a[name] = x * fader[:, None].astype(np.float32)
+        self.loud[id(self.a)] = self._levels(self.a)
+
+    def arrival(self, before):
+        """First bar at which B's own beat is there and clearly bigger than what plays while it is held
+        back: A's loop and the rest of B. That is where a listener expects it. None if there is none."""
+        if not (self.bed and self.ai):
+            return None
+        power = lambda song, *names: sum(10 ** (self.loud[id(song)][k] / 10) for k in names)
+        held = 10 * np.log10(power(self.a, "drums", "bass") + power(self.b, "other", "vocals"))
+        more = self.loud[id(self.b)]["mix"] - held
+        drums = self.loud[id(self.b)]["drums"] - self.loud[id(self.a)]["drums"]
+        first = self.plays(self.b, "drums")
+        if first is None:
+            return None
+        # a beat that B has had from its start is not awaited as much as one that comes in now
+        for bar in range(max(1, self.own, first or self.n // 4), int(before)):
+            if (more[bar:bar + 2].mean() > 3 or drums[bar:bar + 2].mean() > 5) and self.plays(self.b, "drums", bar, bar + 1) is not None:
+                return bar
+        return None
+
+    def bass_line(self, early):
+        """The bar at which the bass changes hands: with the drums if they do so early, unless A's
+        bass is much the bigger one and may stay."""
+        if not early or early >= self.mid:
+            return early or self.mid
+        a, b = (self.loud[id(song)]["bass"][early:early + 2].mean() for song in (self.a, self.b))
+        return self.mid if a - b > 3 else early
+
+    def _seeded(self, x, gb, lay):
+        """B's drums in a loop, from the start of the overlap until B's own take over."""
+        y, edge = np.zeros((self.total, 2), np.float32), int(0.008 * SR)
+        k, loop, stop = lay.seed[0], lay.seed[1] * self.m, lay.take * self.m
+        # counted back from where B starts, so that B comes in on the first bar of the loop
+        for first in range(lay.enter * self.m % loop - loop, stop, loop):
+            i, last = max(0, first), min(first + loop, stop)
+            if last <= i:
+                continue
+            src = np.maximum(gb.at(np.arange(k + i - first, k + last - first + 1)), 0) * SR
+            piece = fx.render(x[:int(src[-1]) + PAD], src, self.beats[i:last + 1], None, False, 0.004)
+            at = int(round(self.beats[i]))
+            if i:
+                piece[:edge] *= np.linspace(0, 1, edge, dtype=np.float32)[:, None]
+                y[at - edge:at] *= np.linspace(1, 0, edge, dtype=np.float32)[:, None]
+            y[at:at + len(piece)] = piece[:len(y) - at]
+        return y
+
+    def _outgoing(self, name, x, spans, beats, glide, source):
+        """One part of A on the output's beat: pieces (first beat, last beat, beat of A)."""
+        y, edge = np.zeros((self.pre + self.total, 2), np.float32), int(0.008 * SR)
+        if np.abs(x).max() < 1e-4:
+            return y
+        for first, last, k in spans:
+            piece = fx.render(x, source(np.arange(k, k + last - first + 1)),
+                              beats[first:last + 1],
+                              None if name == "drums" else glide[first:last + 1],
+                              name == "other", 0.004 if name == "drums" else 0.012)
+            at = int(round(beats[first]))
+            if first:
+                piece[:edge] *= np.linspace(0, 1, edge, dtype=np.float32)[:, None]
+                y[at - edge:at] *= np.linspace(1, 0, edge, dtype=np.float32)[:, None]
+            y[at:at + len(piece)] = piece[:len(y) - at]
+        end = int(round(beats[spans[-1][1]]))
+        if self.bed and spans[-1][1] < len(beats) - 1:
+            y[end - edge:end] *= np.linspace(1, 0, edge, dtype=np.float32)[:, None]
+        return y
+
+    def _groove(self, sb, gb, lay):
+        """How many of the looped bars, from the first, have drums that can carry the loop."""
+        at = (np.maximum(gb.at(lay.k0 + np.arange(lay.loop + 1) * self.m), 0) * SR).astype(int)
+        drums, mix = (np.array([10 * np.log10((x[a:b] ** 2).mean() + 1e-12)
+                                for a, b in zip(at[:-1], at[1:])])
+                      for x in (sb["drums"], sum(sb.values())))
+        silent = np.flatnonzero(drums < max(-42, mix.max() - 18))
+        return int(silent[0]) if len(silent) else lay.loop
 
     def _incoming(self, name, x, gb, lay):
-        """One part of B on the output's beat, with its opening looped. Looped passes carry no
+        """One part of B on the output's beat, with its opening looped. Looped passes carry only
+        drums and bass where they can, so that the song is not heard starting twice, and never
         vocals, so no lyric is repeated."""
         y = np.zeros((self.body, 2), np.float32)
         if np.abs(x).max() < 1e-4:
             return np.pad(y, ((0, self.tail), (0, 0)))
         lb, edge = lay.loop * self.m, int(0.008 * SR)
+        if lay.seed:  # B at its own tempo from its first downbeat on, and what leads up to that
+            at, k = int(round(self.beats[lay.enter * self.m])), max(0, int(float(gb.at(lay.k0)) * SR))
+            pick = min(k, at)
+            piece = x[k - pick:k + self.body - at].copy()
+            rise = min(edge, len(piece))
+            piece[:rise] *= np.linspace(0, 1, rise, dtype=np.float32)[:, None]
+            y[at - pick:at - pick + len(piece)] = piece
+            return np.pad(y, ((0, self.tail), (0, 0)))
         spans = [(i, i + lb, lay.k0) for i in range(0, lay.lead_in, lb)] if lb else []
-        if name == "vocals":
+        if name == "vocals" or name == "other" and not self.melody_repeats:
             spans = []
-        if len(lay.out) - 1 > lay.lead_in:
-            spans.append((lay.lead_in, len(lay.out) - 1, lay.k0))
+        if len(self.beats) - 1 > lay.lead_in:
+            spans.append((lay.lead_in, len(self.beats) - 1, lay.k0))
         for first, last, k in spans:
             src = np.maximum(gb.at(np.arange(k, k + last - first + 1)), 0) * SR
             piece = fx.render(x[:int(src[-1]) + PAD], src, self.beats[first:last + 1],
                               None, name == "other", 0.004 if name == "drums" else 0.012)
             at = int(round(self.beats[first]))
             piece = piece[:self.body - at]
-            if first and name != "vocals":
+            if first and spans[0][0] == 0:
                 piece[:edge] *= np.linspace(0, 1, edge, dtype=np.float32)[:, None]
                 y[at - edge:at] *= np.linspace(1, 0, edge, dtype=np.float32)[:, None]
             y[at:at + len(piece)] = piece
@@ -314,6 +732,7 @@ class Desk:
         if self.p.on("key") and self.n >= 4:
             self.shift = _shift(fit)
         self.clash = fit.get(self.shift, 1) < CLASH
+        self.fit = fit.get(self.shift, 0.5)
 
     # -- helpers for the styles --
     def at(self, bar):
@@ -371,6 +790,8 @@ class Desk:
         if self.plays(self.a, "vocals") is None:
             return self.curve((0, 1), (self.n, 0)), self.curve((0, 0), (1, 1)), None
         x, lo, hi = self.a["vocals"], 0.3 * self.n, min(0.75 * self.n, latest or self.n)
+        if self.bed:  # its recording ends early, and the voice of B is not to wait for long
+            lo, hi = 0.5 * self.own, max(1, self.own)
         spots = np.arange(np.ceil(lo * self.m), np.floor(hi * self.m) + 1) / self.m
         level = [float((x[int(self.at(s - 0.5 / self.m)):int(self.at(s + 0.5 / self.m))] ** 2).mean())
                  for s in spots]
@@ -400,24 +821,105 @@ class Desk:
         b[self.body:] = self.rest
         end = np.ones(self.total, np.float32)
         end[-self.tail:] = np.cos(np.linspace(0, np.pi / 2, self.tail)) ** 2
-        return limit(a + b + self.wet * end[:, None])
+        return limit(np.concatenate([self.before, a + b + self.wet * end[:, None]]))
 
 
-def _overlap(p, gb, ratio):
-    lay = _layout(p, gb, ratio)
+def _beat_first(p, gb, ratio):
+    """The overlap that needs no head start: the new song's beat, then the new song."""
+    if not (p.on("parts") or p.on("filter")):
+        return None
+    lay = _seed_layout(p, gb, ratio)
+    d = lay and Desk(p, gb, lay)
+    if not d or d.seed is None:
+        return None
+    # a sweep takes a full sound away bit by bit; an ending that is thin already only needs a new beat
+    drums = d.plays(d.a, "drums", lay.own - 2, lay.own) is not None
+    full = d.loud[id(d.a)]["mix"][max(0, lay.own - 2):lay.own].mean() > d.loud[id(d.a)]["mix"].max() - 4
+    order = p.pick({"parts": 1.0, "filter": 0.85 + 0.3 * (drums and full)})
+    y = _seeded(d, order[0])
+    detail = f"{EFFECTS[order[0]]}, new beat first, {lay.take} bars, {p.ga.bpm:.0f} to {gb.bpm:.0f} BPM"
+    return Splice(lay.s0, y, d.src_in, order[0], detail, d.pre + int(d.at(lay.enter)))
+
+
+def _seeded(d, kind):
+    n, a, b, beat, lay = d.n, d.a, d.b, 1 / d.m, d.lay
+    own, enter = lay.own, lay.enter
+    loud = d.loud[id(a)]
+    # A's drums go halfway, or where they stop by themselves
+    last = [k for k in range(own) if d.plays(a, "drums", k, k + 1) is not None]
+    swap = max(1, min(own // 2, last[-1] + 1 if last else 1))
+    # the beat must not drown either song: at most as loud as what it plays under
+    x, edges = d.seed, d.at([swap, own, enter, max(enter + 1, n)]).astype(int)
+    beat_db = 10 * np.log10((x[edges[0]:edges[1]] ** 2).mean() + 1e-12)
+    under_a = loud["mix"][:own].mean()
+    b_mix = d.loud[id(b)]["mix"][enter:]
+    under_b = b_mix.mean() if len(b_mix) else 10 * np.log10((d.rest[:SR * 2] ** 2).mean() + 1e-12)
+    ga, gb = (float(np.clip(lv - 1 - beat_db, -12, 3)) for lv in (under_a, under_b))
+    gain = np.interp(np.arange(d.total), d.at([own - 1, enter + 1]), [ga, gb])
+    x = x * (10 ** (gain / 20))[:, None].astype(np.float32)
+    thin = x - sosfiltfilt(_THIN, x, axis=0).astype(np.float32)
+    end = d.curve((lay.take - 0.01, 1), (lay.take, 0)) if lay.take < n or n == enter else \
+        d.curve((enter + max(0, (n - enter) // 2), 1), (n, 0))
+    drums = (thin * d.curve((0, 0), (swap - beat, 0.8), (swap, 0)) +
+             x * d.curve((swap - beat, 0), (swap, 1))) * end
+    # A ends by itself, or is cut short here because the listener wants to move on
+    out = d.curve((own - beat, 1), (own, 0)) if d.p.leaving or n == own else \
+        d.curve((own, 1), (min(n, own + (0.5 if d.clash else 2)), 0))
+    if kind == "filter":
+        top = a["other"] + a["drums"] + a["bass"] * d.curve((swap - beat, 1), (swap, 0.8), (own - 1, 0.8), (own, 0))
+        top = d.sweep(top, ((swap, 25), (own - 1, 900), (own, 2500)), "high")
+        ya = top * out + a["vocals"] * out
+        drums = d.sweep(drums, ((0, 600), (own - 1, 6000), (own, 20000)), "low")
+    else:
+        ya = a["drums"] * d.curve((swap - beat, 1), (swap, 0)) + (a["bass"] + a["other"] + a["vocals"]) * out
+    tail = (a["other"] + a["vocals"]) * out
+    d.throw(tail, own, 2 * beat, 0.7 if d.p.leaving else 0.45, 0.55)
+    d.splash(tail * d.curve((own - 1, 0), (own, 1), (own + 0.01, 0)), 0.4, 2.5)
+    if enter > own:  # something has to announce the new song while the beat is alone
+        lo, hi = int(d.at(enter - 1)), int(d.at(enter))
+        drums[lo:hi] += fx.riser(hi - lo) * 10 ** (under_a / 20) * 0.3
+    return d.finish(ya, sum(b.values()) + drums)
+
+
+def _overlap(p, gb, ratio, least):
+    s = _lay_over(p, gb, ratio, least)
+    return s or (_beat_first(p, gb, ratio) if least > 2 else None)
+
+
+def _lay_over(p, gb, ratio, least):
+    if ratio > MAX_RIDE and not any(p.on(k) for k in ("parts", "filter", "echo", "build")):
+        return None
+    # with least = 2, everything longer has been tried
+    bed = _bed(p) if least > 2 and not p.leaving else None
+    lay = bed and _long_layout(p, gb, ratio, bed)
+    d = lay and Desk(p, gb, lay)
+    if d and lay.bed and (not d.ai or d.clash and "other" in lay.parts):
+        lay = None  # no time to split the songs, or the looped chords do not fit
+    if lay is None and ratio > MAX_RIDE:
+        return None  # too far for A and B to meet halfway
+    if lay is None:
+        p.budget = max(p.budget, p.spare)
+        lay = _layout(p, gb, ratio, least)
     if lay is None:
         return None
-    d = Desk(p, gb, lay)
+    d = d if d and d.lay is lay else Desk(p, gb, lay)
+    if d.ai and d.melody_repeats:  # loop only the bars that have drums, if any
+        lay = _layout(p, gb, ratio, least, d.groove)
+        if lay is None:
+            return None
+        d = Desk(p, gb, lay)
     n = d.n
     a_sings = d.plays(d.a, "vocals", max(0, n - max(1, n // 4) - 1)) is not None
     scores = {"filter": 0.8 - 0.4 * d.clash, "echo": 0.7 + 0.15 * a_sings + 0.1 * d.clash}
-    if d.ai:
-        scores["parts"] = 1.0
+    if d.ai:  # a sweep lets both melodies sound together, so their chords have to fit well
+        scores["parts"], scores["filter"] = 1.0, 0.55 + 0.6 * max(0, d.fit)
     if n >= 4:  # a build-up needs something to arrive at
         after = level_db(d.rest[:int(2 * d.m * gb.period * SR)], 0.5)
         jump = after.mean() - d.loud[id(d.b)]["mix"].mean() if len(after) else 0
         drums = d.plays(d.a, "drums" if d.ai else "other", n - 2) is not None
         scores["build"] = 0.55 + 0.5 * float(np.clip(jump / 6, 0, 1)) - 0.5 * (not drums)
+        if d.bed and d.body > 18 * SR:  # it keeps B in the background until the drop, too long for its start
+            scores["build"] -= 0.6
     order = p.pick(scores)
     kind = order[0] if order else "blend"
     y = {"parts": _parts, "filter": _filter, "echo": _echo, "build": _build, "blend": _blend}[kind](d)
@@ -425,10 +927,15 @@ def _overlap(p, gb, ratio):
     if d.shift:
         detail += f", key shifted {d.shift:+d}"
     if lay.loop:
-        detail += f", {lay.loop}-bar intro played {lay.passes + 1}x"
+        detail += f", {lay.loop}-bar intro played {lay.passes + 1}x" if d.melody_repeats else \
+            f", over {lay.loop * lay.passes} bars of its drum intro"
+    if lay.bed:
+        what = "melody" if "other" in lay.parts else "beat"
+        detail += f", old {what} plays on for {n - lay.turn / d.m:.0f} bars"
     if not d.ai and p.listener.stem_model is not None:
         detail += ", no time to split the songs"
-    return Splice(lay.s0, y, d.src_in, kind, detail, int(d.at(n / 2)))
+    return Splice(lay.s0, y, d.src_in, kind, detail, d.pre + int(d.at(n / 2)),
+                  f"chords fit {d.fit:.2f}" if d.ai else "")
 
 
 def _blend(d):
@@ -450,18 +957,29 @@ def _parts(d):
     """The new song takes over one part at a time: drums, then bass, then melody and voice."""
     n, a, b, beat = d.n, d.a, d.b, 1 / d.m
     start = min(2, n / 4) if d.shift else 0
-    dr_a, dr_b = d.hand_over("drums", max(1, n // 4), beat)
-    ba_a, ba_b = d.hand_over("bass", n // 2, beat)
+    swap = max(1, n // 4)
+    if d.bed and (d.plays(d.b, "other", 0, swap) is not None or
+                  d.plays(d.b, "vocals", 0, swap) is not None):
+        swap = 3 * n // 4  # B is heard without its drums, so A's can stay for longer
+    early, hats = d.arrival(swap), 0
+    if early:  # the hi-hats of the old beat stay until it would have gone
+        hats = a["drums"] - sosfiltfilt(_HATS, a["drums"], axis=0).astype(np.float32)
+        hats = hats * d.curve((early - beat, 0), (early, 0.7), (swap, 0.7), (min(n, swap + 1), 0))
+        swap = early
+    dr_a, dr_b = d.hand_over("drums", swap, beat)
+    ba_a, ba_b = d.hand_over("bass", d.bass_line(early), beat)
     vo_a, vo_b, out = d.singers()
-    if d.clash:
-        ot_a, ot_b = d.hand_over("other", n // 2, beat)
+    if d.clash or d.plays(d.b, "other", 0, n // 2 + 1) is None:
+        ot_a, ot_b = d.hand_over("other", d.mid, beat)
+    elif d.bed:
+        ot_a, ot_b = d.curve((d.own, 1), (n, 0)), d.curve((start, 0), (max(d.own, start + 1), 1))
     else:
         ot_a, ot_b = d.curve((n / 2, 1), (n, 0)), d.curve((start, 0), (n / 2, 1))
     other = d.sweep(a["other"], ((n / 2, 25), (n, 2500)), "high") * ot_a
     if out is not None:
         d.throw(a["vocals"], out, 2 * beat)
     d.splash(other * d.curve((0.6 * n, 0), (n - 0.5, 1), (n, 0)), 0.6)
-    return d.finish(a["drums"] * dr_a + a["bass"] * ba_a + other + a["vocals"] * vo_a,
+    return d.finish(a["drums"] * dr_a + hats + a["bass"] * ba_a + other + a["vocals"] * vo_a,
                     b["drums"] * dr_b + b["bass"] * ba_b + b["other"] * ot_b + b["vocals"] * vo_b)
 
 
@@ -476,10 +994,15 @@ def _filter(d):
     top_a = top_a * d.curve((0.65 * n, 1), (n, 0))
     d.splash(top_a * d.curve((n / 2, 0), (0.85 * n, 1), (n, 0)), 0.7, 3)
     top_b = b["other"] * d.curve((start, 0), (start + n / 4, 1))
+    early = d.arrival(n // 2)
     if d.ai:
-        top_b = top_b + b["drums"] * d.curve((start, 0), (n / 2 - beat, 0.7), (n / 2, 1))
-    top_b = d.sweep(top_b, ((start, 260), (n / 2, 2500), (0.75 * n, 20000)), "low")
-    _, ba_b = d.hand_over("bass", n // 2, beat)
+        full = early or n / 2
+        top_b = top_b + b["drums"] * d.curve((min(start, full / 2), 0), (full - beat, 0.7), (full, 1))
+    clear = 0.75 * min(n, 10) if d.bed else 0.75 * n  # B is not to be muffled for too long
+    if early:  # the filter is open when B's own beat comes in
+        clear = min(clear, max(1, early))
+    top_b = d.sweep(top_b, ((start, 260), (clear / 1.5, 2500), (clear, 20000)), "low")
+    _, ba_b = d.hand_over("bass", d.mid, beat)
     ya, yb = top_a, top_b + b["bass"] * ba_b
     if d.ai:
         ya = ya + a["vocals"] * vo_a
@@ -495,17 +1018,23 @@ def _echo(d):
     start = min(2, n / 4) if d.shift else 0
     cut = n - max(1, n // 4)
     stop, go = d.curve((cut - 0.02, 1), (cut, 0)), d.curve((cut - 0.02, 0), (cut, 1))
-    ba_a, ba_b = d.hand_over("bass", n // 2, beat)
-    top_a = a["other"] + a.get("vocals", 0)
+    ba_a, ba_b = d.hand_over("bass", d.mid, beat)
+    vo_a, vo_b, _ = d.singers() if d.bed else (1, go, None)
+    top_a = a["other"] + a.get("vocals", 0) * vo_a
     drums_a = a.get("drums", 0 * a["other"])
     d.throw(top_a + 0.6 * drums_a, cut, 2 * beat, 0.9, 0.62)
     d.splash((top_a + 0.5 * drums_a) * d.curve((cut - 2 * beat, 0), (cut - beat, 1), (cut, 1),
                                                (cut + 0.01, 0)), 0.5, 2)
-    top_b = b["other"] * (go if d.clash else d.curve((start, 0), (n / 2, 0.75), (cut, 1)))
-    yb = top_b + b["bass"] * (go if d.clash else ba_b)
+    late = d.clash and not d.bed
+    if d.bed:
+        in_b = d.curve((d.mid - 1, 0), (d.mid, 1)) if d.clash else \
+            d.curve((start, 0), (max(d.own, start + 1), 1))
+    else:
+        in_b = go if d.clash else d.curve((start, 0), (n / 2, 0.75), (cut, 1))
+    yb = b["other"] * in_b + b["bass"] * (go if late else ba_b)
     if d.ai:
-        yb = yb + b["vocals"] * go + b["drums"] * go
-    return d.finish((top_a + drums_a) * stop + a["bass"] * (stop if d.clash else ba_a * stop), yb)
+        yb = yb + b["vocals"] * vo_b + b["drums"] * go
+    return d.finish((top_a + drums_a) * stop + a["bass"] * (stop if late else ba_a * stop), yb)
 
 
 def _build(d):
@@ -513,6 +1042,8 @@ def _build(d):
     n, a, b, beat = d.n, d.a, d.b, 1 / d.m
     start = min(2, n / 4) if d.shift else 0
     r = 2 if n >= 8 or d.m == 3 else 1
+    if d.at(n) - d.at(n - r) > 5.5 * SR:
+        r = 1  # it thins out towards the drop, which must not take long
     s = n - r
     vo_a, _, out = d.singers(s)
     until, drop = d.curve((s - 0.01, 1), (s, 0)), d.curve((n - 0.01, 0), (n, 1))
@@ -578,10 +1109,11 @@ def _change(p):
     punch = 1 - float(np.clip((np.percentile(lv, 80) - opening) / 12, 0, 1))
     fades = len(p.a) / SR - p.solid > 3
     scores = {"wash": 0.55 + 0.4 * (1 - punch) + 0.15 * fades + 0.3 * (ga is None),
-              "echo": 0.75 if ga else 0.45}
+              "echo": 0.9 - 0.6 * abs(punch - 0.5) if ga else 0.45}
     if ga:
+        slower = gb.period / ga.period - 1 if gb else 0
         scores["build"] = 0.55 + 0.4 * punch
-        scores["brake"] = 0.45 + 0.25 * punch
+        scores["brake"] = 0.45 + 0.25 * punch + 0.35 * float(np.clip((slower - 0.1) / 0.3, 0, 1))
     for kind in p.pick(scores):
         s = _wash(p) if kind == "wash" else _hit(p, kind, ga, gb, d0)
         if s:
@@ -589,7 +1121,7 @@ def _change(p):
     return None
 
 
-def _hit(p, kind, ga, gb, d0):
+def _hit(p, kind, ga, gb, d0, may_hold=True):
     """Echo out, loop build or tape stop, with B's first downbeat landing right after it."""
     per_a = ga.period if ga else 0.5
     per_b = gb.period if gb else per_a
@@ -609,9 +1141,14 @@ def _hit(p, kind, ga, gb, d0):
     edges = np.concatenate([[0], np.cumsum(steps)])
     stop = int(np.clip(2 * per_a, 0.7, 1.4) * SR)
     for end in ends:
-        for hold in ((1, 2, 0) if p.floor_gap > 0 else (0, 1, 2)):  # repeats of A's last two bars
+        # repeats of A's last two bars
+        low = p.floor_gap / SR
+        for hold in (0,) if p.leaving or not may_hold else (3, 2, 1, 0) if low > 15 else (1, 2, 0) if low > 0 \
+                else (0, 1, 2):
             keep = 2 * bar
             s0 = end - keep
+            if hold > 1 and hold * keep > LONGEST_LOOP * SR:
+                continue
             if s0 - PAD < max(p.earliest, p.a_lo) or (hold and not ga):
                 continue
             length = keep + hold * keep
@@ -629,6 +1166,9 @@ def _hit(p, kind, ga, gb, d0):
     sa, _ = p.split(s0 - PAD, end + PAD, 0)
     full = p.a_audio(s0, end)
     band = full - sa["vocals"][PAD:PAD + len(full)] if sa else full  # never repeat a lyric
+    if (hold or kind == "build") and (band ** 2).mean() < 0.15 * (full ** 2).mean():
+        # hardly anything but the voice: repeating the rest would leave a hole of 8 dB or more
+        return _hit(p, kind, ga, gb, d0, False) if hold and kind != "build" else None
     fade = int(0.006 * SR)
 
     def join(parts):
@@ -696,23 +1236,25 @@ def _wash(p):
     """The old song dissolves into a long reverb and the new one rises out of it."""
     for t in (p.solid, len(p.a) / SR):
         end = p.a_lo + int(t * SR)
-        for over in (4.0, 2.5, 1.5, 0.5):
-            pre, over = int(5 * SR), int(over * SR)
+        # without a beat on both sides, nothing can be out of step, so there is no hurry
+        calm = not (p.steady(p.ga) and p.steady(p.gb)) and p.max_blend >= 20 and len(p.b) > 11 * SR
+        for over in ((10.0, 8.0, 6.0) if calm else ()) + (4.0, 2.5, 1.5, 0.5):
+            pre, over = int(max(5, over + 1) * SR), int(over * SR)
             s0 = end - pre
             if s0 - PAD >= max(p.earliest, p.a_lo) and p.b_start + over - end <= p.budget and \
-                    len(p.b) > over + 7 * SR:
+                    len(p.b) > over + (10 if calm else 7) * SR:
                 break
         else:
             continue
         break
     else:
         return None
-    tail = 6 * SR
+    tail = (9 if calm else 6) * SR
     need = min(len(p.b), over + 8 * SR)
     sa, sb = p.split(s0 - PAD, end + PAD, need)
     total = pre + tail
     d = Rack(total)
-    t = np.arange(total) / SR - 5.0  # 0 where the old song ends
+    t = (np.arange(total) - pre) / SR  # 0 where the old song ends
 
     def fader(*pts):
         v = np.interp(t, [q[0] for q in pts], [q[1] for q in pts])
@@ -723,7 +1265,7 @@ def _wash(p):
         if p.on("key"):
             shift = _shift(harmony(sa["other"] + sa["bass"], sb["other"] + sb["bass"]))
         tonal = sa["other"] + sa["vocals"]
-        marks = np.array([0, 1, 3, 5]) * SR
+        marks = np.array([0, SR, pre - 2 * SR, pre])
         tonal = fx.render(tonal, marks + PAD, marks, np.array([0, 0, 1, 1]) * shift, True)
         dry[:pre] = tonal
         rhythm = np.zeros_like(dry)
@@ -732,7 +1274,7 @@ def _wash(p):
     else:
         dry[:pre] = p.a_audio(s0, end)
         old = dry * fader((-3, 1), (0, 0))
-    d.splash(dry * fader((-4.5, 0), (-2, 1), (-0.05, 1), (0, 0)), 0.9, 5)
+    d.splash(dry * fader((-4.5, 0), (-2, 1), (-0.05, 1), (0, 0)), 0.9, 8 if calm else 5)
     b = np.zeros((total, 2), np.float32)
     b[pre - over:] = p.b[:over + tail]
     lift = over / SR
@@ -765,7 +1307,6 @@ def crossfade(a, b):
 
 def _fade(p):
     """A short crossfade that never lets two different tempos run together for long."""
-    gap = p.b_start - p.a_end
     for t in (p.solid, len(p.a) / SR):
         out = p.a_lo + int(t * SR)
         for sec in (5.0, 3.5, 2.0):
@@ -774,6 +1315,7 @@ def _fade(p):
                 continue
             y = limit(crossfade(p.timeline.get(out - n, out), p.b[:n]))
             return Splice(out - n, y, p.b_start + n, "fade", f"{sec:g} s crossfade", n // 2)
-    if 0 < gap <= p.budget and p.a_end > p.earliest:
-        return Splice(p.a_end, np.zeros((0, 2), np.float32), p.b_start, "join", "gap removed")
+    start = max(p.a_end, p.earliest)  # what is left of the silence, if part of it has been heard
+    if 0 < p.b_start - start <= p.budget:
+        return Splice(start, np.zeros((0, 2), np.float32), p.b_start, "join", "gap removed")
     return None

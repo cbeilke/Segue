@@ -26,7 +26,7 @@ def main():
            f"Install VB-CABLE from https://vb-audio.com/Cable/ and restart.")
     report(bool(speakers), f"speakers: {speakers or 'not found'}")
 
-    print("\nApple Music (start a song now if none is playing)")
+    print("\nMusic app (start a song now if none is playing)")
     from .media import Follower, MediaSession
 
     class Log:
@@ -37,6 +37,7 @@ def main():
 
         def quiet_for(self):
             return 0
+        asked_at = None
 
         def pause(self):
             pass
@@ -47,8 +48,9 @@ def main():
         time.sleep(0.1)
         if Log.titles:
             break
-    report(m.session is not None, f"media session: {m.app or 'not found'}",
-           f"Open Apple Music and play a song. Players Windows can see: {m.others or 'none'}")
+    report(bool(m.app), f"music app: {m.app or 'not found'}",
+           "Play a song and set the app's output to CABLE Input. Players Windows can see: "
+           f"{m.others or 'none'}")
     if Log.titles:
         report(True, f"song: {Log.titles[-1]}")
         t = m.f.left_at
@@ -65,8 +67,8 @@ def main():
             x = sd.rec(5 * SR, SR, ch, "float32", device=dev, blocking=True, extra_settings=extra)
             peak = float(np.abs(x).max())
             report(peak > 1e-3, f"level: {20 * np.log10(peak + 1e-9):.0f} dB peak",
-                   "No sound on the cable. Settings > System > Sound > Volume mixer: set Apple "
-                   "Music's output to CABLE Input. Also allow desktop apps to use the microphone "
+                   "No sound on the cable. Settings > System > Sound > Volume mixer: set the "
+                   "output of your music app to CABLE Input. Also allow desktop apps to use the microphone "
                    "in Settings > Privacy & security, because Windows treats the cable as one.")
         except Exception as e:
             report(False, f"recording failed: {e}", "Allow desktop apps to use the microphone in "

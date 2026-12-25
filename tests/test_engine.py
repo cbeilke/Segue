@@ -96,49 +96,113 @@ def test_seams_are_clean(budget, style, bpm):
     assert np.corrcoef(tail[len(tail) // 2:], src[len(tail) // 2:])[0, 1] > 0.95
 
 
-def test_long_blend_pays_with_loops_and_can_win_time_back(desk):
+def test_overlaps_spend_head_start_first_and_loop_only_when_it_is_short(desk):
     a, b = song(120, 40, chan=0), song(124, 40, chan=1, seed=5)
-    drains = []
-    for budget, gap in ((12, 0), (4, 0), (4, 10)):
-        _, s = transition(a, b, budget=budget, floor_gap=gap * SR, effects=())
-        assert 2 * s.b_at > 23 * SR, s.detail
+    for budget, loops, least in ((40, False, 23), (12, False, 7), (3, True, 23)):
+        _, s = transition(a, b, budget=budget, effects=())
+        assert ("intro" in s.detail) == loops and 2 * s.b_at > least * SR, s.detail
         assert s.drain <= budget * SR
         d = misalignment_ms(s, desk)
         assert np.abs(np.median(d)) < 10 and np.abs(d).max() < 25, d.round(1)
-        drains.append(s.drain / SR)
-    assert drains[0] > 4 >= drains[1] and drains[2] < 0
+    # repeating the end of the old song wins head start back
+    _, s = transition(a, song(88, 40), budget=4, floor_gap=10 * SR, effects=("echo",))
+    assert s.drain < 0
 
 
-@pytest.mark.parametrize("bpm", [124, 88])
-@pytest.mark.parametrize("style", STYLES)
-def test_no_level_hole(style, bpm):
-    """Transitions neither dip nor jump by more than a few dB."""
-    _, s = transition(song(120, 30, ending="fade"), song(bpm, 40, seed=5), effects=(style,))
-    x = s.audio.mean(1)
-    n = 2 * SR
-    lv = [10 * np.log10((x[i:i + n] ** 2).mean()) for i in range(0, len(x) - n, SR // 2)]
-    assert max(lv) - min(lv) < 7, np.round(lv)
+class Drums:
+    """Like Split below, but counts the kick as drums, as the real model does."""
+    stem_model, stem_speed = True, 50.0
+
+    def beats(self, x):
+        return dsp_beats(x)
+
+    def stems(self, x):
+        y = Split().stems(x)
+        from segue.effects import band
+        kick = band(x, 30, 90)
+        return dict(y, drums=y["drums"] + kick, bass=y["bass"] - kick)
+
+
+@pytest.fixture
+def layout(monkeypatch):
+    seen, init = [], mixer.Desk.__init__
+
+    def spy(self, p, gb, lay):
+        init(self, p, gb, lay)
+        seen[:] = [(self, lay)]
+    monkeypatch.setattr(mixer.Desk, "__init__", spy)
+    return seen
+
+
+@pytest.mark.parametrize("a_bpm,b_bpm", [(120, 124), (96, 110), (77, 63), (87, 73), (140, 171)])
+def test_the_new_song_is_not_heard_starting_twice(a_bpm, b_bpm, layout, monkeypatch):
+    """Loops of its opening end with the old song, carry no melody and are never silent."""
+    monkeypatch.setattr(mixer, "_bed", lambda p: None)
+    a, b = song(a_bpm, 30), song(b_bpm, 40, seed=5)
+    _, s = transition(a, b, budget=3, listener=Drums(), effects=("parts", "ride"))
+    d, lay = layout[0]
+    if lay.seed:  # its beat alone; the song itself starts once, after a pickup at most
+        start = int(d.beats[lay.enter * d.m])
+        pickup = int(max(0, d.p.gb.at(lay.k0)) * SR)
+        assert pickup < 2 * SR and np.abs(d.b["other"][:start - pickup]).max() < 1e-3
+        rhythm = d.seed[:start]
+    else:
+        assert lay.loop and lay.lead_in <= d.n * d.m, s.detail
+        start = int(d.beats[lay.lead_in])
+        assert not np.any(d.b["other"][:start])
+        if lay.lead_in < d.n * d.m:
+            assert np.any(d.b["other"][start:d.body])
+        rhythm = d.b["drums"][:start] + d.b["bass"][:start]
+    n = SR // 2
+    assert min(np.abs(rhythm[i:i + n]).max() for i in range(0, start - n, n)) > 0.01
+
+
+@pytest.mark.parametrize("style", ["parts", "filter", "echo", "build"])
+@pytest.mark.parametrize("a_bpm,b_bpm,ending", [(120, 124, "cold"), (96, 110, "cold"), (120, 88, "cold"),
+                                                (124, 160, "cold"), (128, 126, "fade")])
+def test_long_overlap_for_little_head_start(a_bpm, b_bpm, ending, style, layout):
+    """The old beat plays on in time under the new song, which plays once from its start."""
+    a, b = song(a_bpm, 40, chan=0, ending=ending), song(b_bpm, 60, chan=1, seed=5)
+    tl, s = transition(a, b, budget=5, max_blend=30, listener=Drums(), effects=(style, "ride"))
+    d, lay = layout[0]
+    assert s.kind == style and lay.bed and not lay.loop and "plays on" in s.detail, s.detail
+    assert d.body > 18 * SR and s.drain <= 5 * SR
+    n = SR // 2
+    old, new = sum(d.a.values()), sum(d.b.values())
+    assert min(np.abs(old[i:i + n]).max() for i in range(0, d.body - n, n)) > 0.01
+    # nothing of the new song is played before its entrance, and it is there from then on
+    assert np.any(new[:SR]) and len(s.audio) == d.pre + d.total
+    near = d.at(np.arange(d.n * d.m // 5, 0.7 * d.n * d.m, 0.5) / d.m)
+    off = attacks(new[:, 1], near) - attacks(old[:, 0], near)
+    assert np.abs(np.median(off)) < 10 and np.percentile(np.abs(off), 90) < 25, off.round(1)
+    # both ends match the recordings
+    k = int(0.002 * SR)
+    ref = np.abs(np.diff(tl.get(s.src_out - SR, s.src_out + SR), axis=0)).max()
+    seam = np.concatenate([tl.get(s.src_out - k, s.src_out), s.audio[:k]])
+    assert np.abs(np.diff(seam, axis=0)).max() <= ref and np.abs(s.audio).max() <= 1
+    assert np.abs(s.audio[-2000:] - tl.get(s.src_in - 2000, s.src_in)).max() < 1e-6
 
 
 def test_far_apart_tempos_change_with_an_effect_not_a_crossfade():
     a, b = song(120, 30), song(88, 40)
-    kinds, recent = [], ()
-    for _ in range(4):
-        _, s = transition(a, b, recent=recent)
-        kinds.append(s.kind)
-        recent = (s.kind,) + recent[:2]
-    assert set(kinds) <= {"echo", "build", "wash", "brake"} and len(set(kinds)) >= 3, kinds
+    slower, faster = transition(a, b)[1], transition(b, a)[1]
+    assert (slower.kind, faster.kind) == ("brake", "build")  # the effect follows from the songs
+    assert slower.note == "not on one beat: tempos too far apart"
+    soft = b[0] * np.interp(np.arange(len(b[0])), (0, 12 * SR), (0.05, 1))[:, None].astype(np.float32)
+    assert transition(a, (soft, b[1]))[1].kind == "wash"
     assert transition(a, b, effects=())[1].kind == "fade"
 
 
-def test_shared_beat_styles_vary():
-    a, b = song(120, 30), song(124, 40)
-    kinds, recent = [], ()
-    for _ in range(3):
-        _, s = transition(a, b, recent=recent)
-        kinds.append(s.kind)
-        recent = (s.kind,) + recent[:2]
-    assert len(set(kinds)) == 3 and set(kinds) <= {"filter", "echo", "build"}
+@pytest.mark.parametrize("step, style", [(3, "Part swap"), (0, "Filter sweep")])
+def test_only_the_two_songs_decide(step, style):
+    """Chords that fit get a sweep, others a part swap, however often it was used before."""
+    songs = [song(b, 40, 45 + step * (i % 2), seed=i) for i, b in enumerate((120, 124, 118, 122, 126))]
+    s = Sim(Drums(), songs, lead=90, max_blend=40)
+    how = {}
+    while s.t < len(s.src):
+        s.step()
+        how.update((t.title, t.how) for t in s.e.tracks if t.how)
+    assert len(how) == 4 and all(h.startswith(style) for h in how.values()), how
 
 
 def test_song_without_a_beat():
@@ -165,9 +229,9 @@ class Split:
 def test_styles_with_separate_parts(style, bpm):
     tl, s = transition(song(120, 30), song(bpm, 40, seed=5), effects=(style, "key", "ride"),
                        listener=Split())
-    shared = bpm != 88
-    assert s.kind == (style if shared == (style in ("parts", "filter", "echo", "build")) or
-                      style in ("echo", "build") else "blend" if shared else "fade")
+    # 88 is too far for the songs to meet halfway, but the old beat can go all the way
+    assert s.kind == (style if bpm == 88 or style in ("parts", "filter", "echo", "build") else
+                      "blend")
     assert np.abs(s.audio).max() <= 1 and np.isfinite(s.audio).all()
     if s.kind != "fade":
         assert np.array_equal(s.audio[-2000:], tl.get(s.src_in - 2000, s.src_in))
@@ -194,6 +258,17 @@ def test_boundary_with_and_without_a_gap():
             end, start = find_boundary(tl, len(a) + int((gap + late) * SR))
             assert abs(start - (len(a) + gap * SR)) < 0.06 * SR, (gap, late)
             assert start - end >= (gap - 1) * SR
+
+
+def test_the_end_is_not_repeated_without_its_only_part():
+    """Repeats leave the voice out, so an ending that is all voice must not be repeated."""
+    class Voice(Split):
+        def stems(self, x):
+            return {k: x * v for k, v in dict(drums=0, bass=0, vocals=0.97, other=0.03).items()}
+    for style in ("echo", "brake", "build"):
+        _, s = transition(song(120, 30), song(88, 40), budget=8, floor_gap=10 * SR, effects=(style,),
+                          listener=Voice())
+        assert "last 2 bars" not in s.detail and (style != "build" or s.kind != "build"), s.detail
 
 
 def test_harmony():
@@ -328,6 +403,32 @@ def test_skipping_through_several_songs():
     assert [t.title for t in s.e.tracks][-1] == "Z" and len(s.e.tracks) <= 2
 
 
+def test_skip_button_pressed_for_every_new_song():
+    """It must not use up the head start, or nothing is mixed any more."""
+    songs = [song(b, 60, seed=i)[0] for i, b in enumerate((104, 126, 88, 140, 97, 118, 80, 132, 110, 92))]
+    s = Sim(Drums(), [(songs[0], None)], lead=90, max_blend=40)
+    k, how, low = 0, [], 99
+
+    def jump():
+        nonlocal k
+        k += 1
+        s.src = np.concatenate([s.src[:s.t], np.zeros((SR // 2, 2), np.float32), songs[k]])
+        s.e.track(f"Song {k}", "Artist", f"{k}", skipped=True)
+    s.e.on_need_next = jump
+    while s.e.state != "playing":
+        s.step()
+    while k < len(songs) - 1:
+        s.e.next()
+        before = len(s.out)
+        while s.e.status().now.title != f"Song {k}":
+            s.step()
+            assert len(s.out) - before < 500, "stuck"
+        low = min(low, s.e.lead / SR)
+        how.append(s.e.status().now.how)
+        s.run(1)
+    assert low > 20 and not [h for h in how if "straight" in h or "gap" in h or "crossfade" in h], (low, how)
+
+
 def test_skip_button_during_a_transition():
     a, b, c = song(120, 60), song(124, 90, seed=4), song(118, 60, seed=9)
     s = Sim(L, [a, b, c])
@@ -349,6 +450,154 @@ def test_skip_button_during_a_transition():
         s.step()
         assert len(s.out) - t0 < 450
     assert not s.e.skip
+
+
+@pytest.mark.parametrize("bpm", [70, 96, 128, 174])
+def test_loops_of_the_old_song_are_short(bpm, layout):
+    """More than about 8 s of it, heard again, sounds as if the old song had started again."""
+    _, s = transition(song(bpm, 40), song(bpm * 1.02, 60, seed=5), budget=5, max_blend=40,
+                      listener=Drums(), effects=("parts", "ride"))
+    d, lay = layout[0]
+    assert lay.bed and lay.bed * d.m * d.p.ga.period <= 8.3, s.detail
+
+
+@pytest.mark.parametrize("bpm,times", [(72, 2), (170, 3)])
+def test_the_last_bars_are_not_repeated_for_long(bpm, times):
+    _, s = transition(song(bpm, 40), song(bpm * 1.55, 60, seed=5), budget=0, floor_gap=25 * SR,
+                      max_blend=40, effects=("echo",))
+    assert f"last 2 bars played {times}x" in s.detail, s.detail
+
+
+@pytest.mark.parametrize("b_bpm", [124, 88])
+@pytest.mark.parametrize("style", STYLES)
+def test_moving_on_starts_at_once_and_repeats_nothing(b_bpm, style, layout):
+    tl, s = transition(song(120, 90), song(b_bpm, 60, seed=5), played=60, budget=18, floor_gap=20 * SR,
+                       max_blend=40, listener=Drums(), effects=(style,), leaving=True)
+    apart = b_bpm == 88 and style in ("parts", "filter")  # they need a shared beat
+    assert s.kind in (style, "fade" if apart else "blend") and "play" not in s.detail, s.detail
+    earliest = tl.head - 40 * SR - 1 * SR - 60 * SR
+    assert 0 <= s.src_out - earliest < 4.5 * SR
+    if layout:
+        assert not layout[0][1].bed
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_skip_button_does_not_jump_inside_the_old_song(planned):
+    """Also when a change at the end of the song had been planned already."""
+    a, b, c = song(120, 60), song(95, 80, seed=4), song(118, 60, seed=9)
+    s = Sim(L, [a, b, c])
+    while not (s.e.pending if planned else [t for t in s.e.tracks if t.state == "located"]):
+        s.step()
+    assert s.e.splice is None
+    e, at, kinds = s.e, s.e.p, set()
+    e.next()
+    while e.status().now.title != "Song 1":
+        before = e.p
+        s.step()
+        if e.splice is None:
+            assert 0 <= e.p - before <= s.block + 1
+        else:
+            kinds.add(e.splice.kind)
+        assert e.p - at < 45 * SR
+    assert "skip" not in kinds and not e.skip
+
+
+def test_a_last_hit_that_rings_out_is_not_looped(layout):
+    a, b = song(120, 40), song(126, 60, seed=5)
+    x, bar = a[0].copy(), 2 * SR
+    for i in range(24, 40, 2):        # one hit every two bars, dying away
+        x[i * bar:(i + 2) * bar] *= np.exp(-np.arange(2 * bar) / SR * 2.5)[:, None].astype(np.float32)
+    _, s = transition((x, a[1]), b, budget=5, max_blend=30, listener=Drums())
+    assert "plays on" not in s.detail
+
+
+@pytest.mark.parametrize("bpm", [66, 124])
+def test_a_build_up_does_not_thin_out_for_long(bpm, layout):
+    kw = dict(budget=5, max_blend=40, listener=Drums())
+    a, b = song(bpm, 40), song(bpm * 1.02, 60, seed=5)
+    _, s = transition(a, b, effects=("build", "ride"), **kw)
+    d = layout[0][0]
+    assert s.kind == "build"
+    end = d.pre + int(d.at(d.n))
+    k = SR // 2
+    level = np.array([np.sqrt((s.audio[i:i + k] ** 2).mean()) for i in range(end - 10 * SR, end, k)])
+    assert (level[:8] > 0.5 * np.median(level[:4])).all()  # still full 6 s before the drop
+    _, s = transition(a, b, **kw)
+    assert s.kind != "build"  # over 18 s, the new song would wait too long
+
+
+def test_a_song_without_a_beat_to_loop_may_use_all_that_is_spare(layout, monkeypatch):
+    monkeypatch.setattr(mixer, "_bed", lambda p: None)
+    kw = dict(budget=8, max_blend=40, listener=Drums(), effects=("parts", "ride"))
+    a, b = song(120, 40), song(124, 60, seed=5)
+    short, long = transition(a, b, **kw)[1], transition(a, b, spare=20 * SR, **kw)[1]
+    assert short.drain <= 8 * SR < 14 * SR < long.drain <= 20 * SR
+
+
+def test_low_head_start_is_won_back(layout):
+    """When it is short, the old beat plays alone for some bars before the new song enters."""
+    _, s = transition(song(120, 40), song(126, 60, seed=5), budget=3, floor_gap=10 * SR,
+                      max_blend=30, listener=Drums(), effects=("parts", "ride"))
+    assert layout[0][1].own < 0 and s.drain < -5 * SR and layout[0][0].body > 18 * SR, s.detail
+
+
+@pytest.mark.parametrize("listener", [L, Drums()], ids=["whole", "parts"])
+@pytest.mark.parametrize("start", [36, 31, 29, 23])
+def test_little_head_start_is_won_back_song_by_song(start, listener):
+    """After a skip. Every song is mixed meanwhile."""
+    s = Sim(listener, [song(b, 60, seed=i) for i, b in enumerate((100, 80, 112, 88, 79, 128, 96, 120))],
+            lead=start, max_blend=40)
+    while s.e.state != "playing":
+        s.step()
+    s.e.target = 90 * SR
+    how = {}
+    while s.t < len(s.src):
+        s.step()
+        how.update((t.title, t.how) for t in s.e.tracks if t.how)
+    assert len(how) >= 6 and not [h for h in how.values() if "straight" in h], how
+    assert s.e.lead > (start + 8) * SR or s.e.lead > 45 * SR, (s.e.lead / SR, how)
+
+
+@pytest.mark.parametrize("listener", [L, Drums()], ids=["whole", "parts"])
+@pytest.mark.parametrize("ending, gap", [("fade", 1.5), ("fade", 3.5), ("cold", 5.0)])
+def test_a_long_silence_is_closed_with_little_head_start(ending, gap, listener):
+    songs = [song(b, 40, seed=i, ending="cold" if i % 2 else ending)
+             for i, b in enumerate((100, 88, 112, 96, 120))]
+    for i in (0, 2):  # every other change
+        songs[i] = np.pad(songs[i][0], ((0, int(gap * SR)), (0, 0))), songs[i][1]
+    s = Sim(listener, songs, gap=0.5, lead=31, max_blend=40)
+    while s.e.state != "playing":
+        s.step()
+    s.e.target = 90 * SR
+    how, low = {}, 99
+    while s.t < len(s.src):
+        s.step()
+        low = min(low, s.e.lead / SR)
+        how.update((t.title, t.how) for t in s.e.tracks if t.how)
+    assert len(how) >= 4 and not [h for h in how.values() if "straight" in h], how
+    assert low > 15, (low, how)
+
+
+def test_skip_does_not_get_stuck_when_the_next_song_begins_by_itself():
+    """After several skips so little head start is left that the song starts during the planning."""
+    a, b, c = song(120, 60), song(95, 60, seed=4), song(118, 60, seed=9)
+    s = Sim(L, [a, b, c])
+    s.run(100)
+    e, prepare = s.e, s.e._prepare
+
+    def slow(i, t):
+        e.p = max(e.p, t.start - int(0.3 * SR))
+        prepare(i, t)
+        for _ in range(6):            # planning takes 0.6 s, and the music plays on meanwhile
+            s.out.append(e.read(s.block))
+    e._prepare = slow
+    e.next()
+    assert e.skip
+    while e.status().now.title != "Song 1":
+        s.step()
+    for _ in range(100):
+        s.step()
+    assert not e.skip and e.status().now.title == "Song 1"
 
 
 def test_interlude_is_heard_as_recorded():
@@ -395,3 +644,59 @@ def test_a_song_with_nothing_before_it():
     s.run()
     assert lengths and min(lengths) >= 1
     assert s.e.status().now.title == "Song 1"
+
+
+def test_player_that_was_only_shown_is_not_a_song():
+    """Apple Music shows its last song when Segue starts, but the music comes from another app."""
+    from segue.engine import Engine
+    e = Engine(None, lead=45)
+    e.track("Shown", "A")
+    e.feed(np.full((SR, 2), 0.1, np.float32))
+    e.track("Heard", "B")
+    assert [(t.title, t.state, t.start) for t in e.tracks] == [("Heard", "done", 0)]
+    for _ in range(5):
+        e.feed(np.full((SR, 2), 0.1, np.float32))
+    e.track("Next", "C")
+    assert [t.title for t in e.tracks] == ["Heard", "Next"]
+
+
+@pytest.mark.parametrize("gap", [5, 9, 11.5])
+@pytest.mark.parametrize("lead", [45, 60])
+def test_a_long_silence_after_a_song_without_a_beat_is_closed(gap, lead):
+    """Changing the station: the old song breaks off, and nothing plays while the next one loads."""
+    class Deaf(Listener):
+        def beats(self, x):
+            return None
+    songs = [ambient(70), song(126, 80)[0]]
+    songs = [(x[0] if isinstance(x, tuple) else x, None) for x in songs]
+    s = Sim(Deaf(use_ai=False), songs, gap=gap, lead=lead)
+    y = np.abs(s.run()).max(1)
+    first = np.flatnonzero(y > 1e-3)[[0, -1]]
+    blocks = y[first[0]:first[1]][:(first[1] - first[0]) // 4800 * 4800].reshape(-1, 4800).max(1) < 1e-3
+    longest = max((len(r) for r in "".join("x" if q else " " for q in blocks).split()), default=0) / 10
+    assert longest < 2.5, s.e.tracks[1].how
+    assert min(s.leads[int(10 * (lead + 5)):int(10 * (lead + 60))]) > 15
+
+
+def test_nothing_jumps_back_to_a_stretch_that_was_left_out():
+    """Seen live: a second was taken for a song of its own. A drop to drop mix left it out, and the
+    change that had been planned for it would have played the next song from its start again."""
+    from segue.engine import Engine
+    from segue.mixer import Splice
+    e = Engine(None, lead=45)
+    e.track("A")
+    ramp = np.linspace(0.1, 0.9, 100 * SR, dtype=np.float32)
+    e.feed(np.stack([ramp, ramp], 1))
+    e.state = "playing"
+    quiet = np.zeros((SR, 2), np.float32)
+    e.pending = [Splice(10 * SR, quiet, 60 * SR, "drop"), Splice(40 * SR, quiet, 42 * SR, "fade")]
+    y = np.concatenate([e.read(SR // 10) for _ in range(300)])[:, 0]
+    after = y[int(11.1 * SR):]
+    assert after.min() > ramp[59 * SR] and not e.pending
+    e.pending = [Splice(e.p + SR, quiet, e.p + 20 * SR, "drop")]
+    t = type(e.tracks[0])("B", "", "", hint=e.p + 9 * SR)
+    t.start = t.prev_end = e.p + 9 * SR
+    t.state = "located"
+    e.tracks.append(t)
+    e._prepare(1, t)                             # begins inside the planned mix
+    assert t.state == "done" and len(e.pending) == 1

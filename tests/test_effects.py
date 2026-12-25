@@ -108,3 +108,16 @@ def test_riser_climbs():
     y = fx.riser(4 * SR)
     lv = [rms(y[i * SR:(i + 1) * SR]) for i in range(4)]
     assert lv == sorted(lv) and lv[0] < 0.1 and 0.5 < lv[3] < 1.1
+
+
+@pytest.mark.parametrize("reach", [0.004, 0.012])
+@pytest.mark.parametrize("faster", [1.3, 1.1, 1.02, 0.98, 0.9, 0.75])
+def test_drum_hits_are_neither_early_nor_late(faster, reach):
+    rng = np.random.default_rng(0)
+    hit = (rng.normal(0, 0.2, 6000) * np.exp(-np.arange(6000) / 500)).astype(np.float32)
+    x, src = np.zeros((SR * 21, 2), np.float32), 4800 + np.arange(40) * SR // 2
+    for i in src:
+        x[i:i + len(hit)] += hit[:, None]
+    y = fx.warp(x, src, src / faster, reach)
+    late = attacks(y[:, 0], src[1:-1] / faster - src[0] / faster) - attacks(x[:, 0], src[1:-1])
+    assert abs(np.median(late)) < 3 and np.abs(late).max() < 7.5
