@@ -6,6 +6,7 @@ returns its input and nothing jumps when one is brought in.
 from functools import lru_cache
 
 import numpy as np
+from scipy.fft import irfft, next_fast_len, rfft
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.signal import butter, fftconvolve, istft, sosfiltfilt, stft
 
@@ -44,6 +45,10 @@ def warp(x, src, out, reach=0.012):
     hop, search = int(0.03 * SR), int(reach * SR)
     size = 2 * hop
     pad = size + search
+    # only the stretch that the map points at is looked at, however long x is
+    lo = max(0, int(src.min()) - 2 * pad) // (SR // 400) * (SR // 400)  # in step with _hits
+    x, src = x[lo:int(src.max()) + 2 * pad + size], src - lo
+    nfft = next_fast_len(2 * size + 2 * search, real=True)
     xp = np.pad(x, ((pad, pad + size), (0, 0)))
     mono = xp.mean(1)
     hits = _hits(mono)
@@ -67,7 +72,7 @@ def warp(x, src, out, reach=0.012):
             follow = mono[last + hop:last + hop + size]  # what would naturally come next
             if len(follow) == size:
                 region = mono[want - search:want + search + size]
-                corr = fftconvolve(region, follow[::-1], "valid")
+                corr = irfft(rfft(region, nfft) * rfft(follow[::-1], nfft), nfft)[size - 1:size + 2 * search]
                 c = np.concatenate([[0], np.cumsum(region.astype(float) ** 2)])
                 norm = np.sqrt(np.maximum(c[size:] - c[:-size], 1e-6) * max(1e-6, float((follow ** 2).sum())))
                 sim = corr / norm
@@ -90,6 +95,8 @@ def warp_tonal(x, src, out, size=4096):
         return warp(x, src, out)
     hop = size // 4
     win = np.hanning(size + 1)[:-1][:, None]
+    lo = max(0, int(src.min()) - 2 * size)
+    x, src = x[lo:int(src.max()) + 3 * size], src - lo
     xp = np.pad(x, ((size + hop, 2 * size), (0, 0)))
     y = np.zeros((n + 2 * size, 2))
     turn = None
@@ -177,13 +184,36 @@ def sweep(x, points, kind):
     if not len(x):
         return x
     size = 2048
+    at, hz = np.array([p[0] for p in points], float), np.array([p[1] for p in points], float)
+    # where the filter is open the music is left as it is, so only the rest is worked on
+    grid = np.arange(0, len(x) + size // 8, size // 8)
+    fc = np.exp(np.interp(grid, at, np.log(hz)))
+    busy = np.flatnonzero(fc > 25 if kind == "high" else fc < 18000)
+    if not len(busy):
+        return x.astype(np.float32)
+    a, b = max(0, int(grid[busy[0]]) - 2 * size), min(len(x), int(grid[busy[-1]]) + 2 * size)
+    a -= a % (size // 4)  # in step with the filter's frames, so that it does the same as on all of x
+    if b - a < len(x):
+        y, part = x.astype(np.float32), _sweep(x[a:b], at - a, hz, kind)
+        ramp = np.linspace(0, 1, size, dtype=np.float32)[:, None]
+        if a:
+            part[:size] = y[a:a + size] * (1 - ramp) + part[:size] * ramp
+        if b < len(x):
+            part[-size:] = part[-size:] * (1 - ramp) + y[b - size:b] * ramp
+        y[a:b] = part
+        return y
+    return _sweep(x, at, hz, kind)
+
+
+def _sweep(x, at, hz, kind):
+    size = 2048
     pad = np.pad(x, ((0, size), (0, 0)))
     f, t, z = stft(pad, SR, nperseg=size, noverlap=size * 3 // 4, axis=0)
-    at, hz = np.array([p[0] for p in points], float), np.array([p[1] for p in points], float)
     fc = np.exp(np.interp(t * SR, at, np.log(hz)))
-    r = np.maximum(f, 1)[:, None] / fc[None]
-    gain = r ** 4 / (1 + r ** 4) if kind == "high" else 1 / (1 + r ** 4)
-    gain = gain + 0.35 * np.exp(-(np.log2(r) / 0.35) ** 2)
+    r = (np.maximum(f, 1)[:, None] / fc[None]).astype(np.float32)
+    r4 = np.square(np.square(r))
+    gain = r4 / (1 + r4) if kind == "high" else 1 / (1 + r4)
+    gain = gain + 0.35 * np.exp(-np.square(np.log2(r) / 0.35))
     # fully open means untouched
     shut = np.clip(np.log2(fc / 25), 0, 1) if kind == "high" else np.clip(np.log2(18000 / fc), 0, 1)
     gain = 1 + (gain - 1) * shut

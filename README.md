@@ -1,4 +1,4 @@
-# Segue a0.20 (alpha 20)
+# Segue a0.21 (alpha 21)
 
 DJ-style transitions for Apple Music, YouTube Music, Spotify and other music apps on Windows. Segue
 sits between the music app and your speakers. It listens a minute or more ahead of you, works out where
@@ -10,7 +10,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a0.20-Setup.exe** from
+1. Download **Segue-a0.21-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -31,7 +31,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
   *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.20-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.21-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -103,7 +103,8 @@ song start under the last bars of the old one, and the new song itself follows o
 
 Segue picks the style that suits the two songs, whatever was played before. It goes by how alike their
 beats are, how well their chords fit, how far apart the tempos are, and how the new song begins: with a
-voice, a melody or its full beat, quietly or with force. A plain crossfade
+voice, a melody or its full beat, quietly or with force. Between songs without a shared beat, a hard-driving
+ending is more likely to be spun back, and one of melodies and voices to dissolve. A plain crossfade
 is left only for when the head start is too short for anything else, or the effects are off.
 Consecutive songs that run together on one album are left exactly as recorded, and so are
 interludes shorter than 20 seconds.
@@ -130,6 +131,12 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a0.21**: working out a transition takes about half as long. Under the next song's title the window
+  now says when Segue is still listening to its start, which is most of the wait, and for how long.
+  *Backspin* and *Reverb wash* are on an equal footing where songs cannot share a beat: how much the
+  drums carry the end of the old song, and how the new one begins, decides between them. A looped beat
+  that would have dead silence between its hits rings on in a short room instead. Filter sweeps leave
+  the music untouched where the filter is open.
 - **a0.20**: a countdown shows how much of the song is left and when the next mix starts.
 - **a0.19**: four more transition styles, *Bass swap*, *Beat chop*, *Riser* and *Backspin*, and much more
   variety. Part swaps used to make up about four out of five changes and are now about one in four, for

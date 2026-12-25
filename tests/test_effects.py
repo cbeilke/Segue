@@ -121,3 +121,34 @@ def test_drum_hits_are_neither_early_nor_late(faster, reach):
     y = fx.warp(x, src, src / faster, reach)
     late = attacks(y[:, 0], src[1:-1] / faster - src[0] / faster) - attacks(x[:, 0], src[1:-1])
     assert abs(np.median(late)) < 3 and np.abs(late).max() < 7.5
+
+
+def test_stretching_looks_only_at_the_stretch_it_is_asked_for():
+    x = song(124, 30, seed=3)[0]
+    src = np.linspace(8 * SR, 20 * SR, 25)
+    out = np.concatenate([[0], np.cumsum(np.diff(src) * np.linspace(1, 1.05, 24))])
+    other = x.copy()
+    other[:5 * SR] = 0
+    other[24 * SR:] *= -1
+    for stretch in (fx.warp, fx.warp_tonal):
+        assert np.array_equal(stretch(x, src, out), stretch(other, src, out))
+
+
+@pytest.mark.parametrize("kind,points,open,busy", [
+    ("high", ((0, 25), (20, 25), (24, 900)), (0, 19.8), (20, 30)), ("high", ((0, 20), (30, 20)), (0, 30), None),
+    ("low", ((5, 18000), (9, 300), (14, 20000)), (14.2, 30), (5, 13.8)),
+    ("low", ((0, 400), (6, 20000), (30, 20000)), (6.2, 30), (0, 5.8))])
+def test_a_sweep_leaves_alone_what_the_open_filter_passes(kind, points, open, busy):
+    x = song(124, 30, seed=3)[0]
+    points = [(t * SR, hz) for t, hz in points]
+    whole = fx._sweep(x, np.array([p[0] for p in points], float), np.array([p[1] for p in points], float), kind)
+    y = fx.sweep(x, points, kind)
+    assert y.dtype == np.float32 and len(y) == len(x)
+    lo, hi = (int(t * SR) for t in open)
+    assert np.array_equal(y[lo:hi], x[lo:hi])
+    if busy:  # the same as when all of it goes through the filter
+        lo, hi = (int(t * SR) for t in busy)
+        assert np.abs(y[lo:hi] - whole[lo:hi]).max() < 2e-4 * np.abs(x).max()
+        assert np.abs(whole[lo:hi] - x[lo:hi]).max() > 0.02
+    # where the two meet, one fades into the other
+    assert np.all(np.abs(y - whole) <= np.abs(x - whole) + 1e-4)

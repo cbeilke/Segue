@@ -58,6 +58,25 @@ def test_no_style_takes_most_of_the_songs():
     assert max(share.values()) < 0.4 and min(share.values()) > 0.01, share
 
 
+def test_neither_wash_nor_backspin_is_the_favorite():
+    rng = np.random.default_rng(0)
+    won = []
+    for _ in range(2000):
+        t = dict(zip(("driven", "soft", "apart"), rng.random(3)), fades=float(rng.random() < 0.25),
+                 quiet=max(0, rng.random() - 0.5))
+        won.append(max(mixer.LEVEL, key=lambda k: mixer.LEVEL[k][0] + sum(
+            w * t[name] for name, w in mixer.LEVEL[k][1].items())))
+    assert 0.4 < won.count("wash") / len(won) < 0.6, won.count("wash")
+
+
+@pytest.mark.parametrize("snare, style", [(0.9, "spin"), (0.01, "wash")])
+@pytest.mark.parametrize("effects", [("wash", "spin"), ("spin", "wash")])
+def test_how_the_old_song_ends_decides_between_wash_and_backspin(snare, style, effects):
+    """A beat is stopped dead, a melody dissolves. Tempos and the new song are the same."""
+    _, s = transition(song(120, 40, snare=snare), song(84, 40, seed=5), listener=Split(), effects=effects)
+    assert s.kind == style and s.note.startswith("not on one beat: tempos too far apart; " + style), s.note
+
+
 def test_traits_are_measured_from_the_songs(desk):  # noqa: F811
     mix("parts", b_bpm=120, enter=0)
     same = desk[0].traits(1.0)
@@ -164,3 +183,29 @@ def test_impact_starts_loud_and_dies_away():
     y = fx.impact(2 * SR)
     lv = [db(y[i:i + SR // 4]) for i in range(0, 2 * SR, SR // 4)]
     assert -4 < lv[0] < 2 and all(q < p for p, q in zip(lv, lv[1:])) and np.abs(y[-20:]).max() < 0.01
+
+
+def test_a_looped_beat_with_dead_rests_gets_a_room(monkeypatch):
+    from types import SimpleNamespace as NS
+    rng = np.random.default_rng(1)
+    n, bar = 24 * SR, 2 * SR
+    hit = rng.normal(0, 0.2, (bar, 2)).astype(np.float32)
+    hit[int(1.5 * SR):] = 0                              # half a second of nothing in every bar
+    gated = np.tile(hit, (n // bar, 1))
+    full = gated + rng.normal(0, 0.03, gated.shape).astype(np.float32)   # the song had something there
+    zero = np.zeros_like(gated)
+    me = NS(ai=True, lay=NS(parts=("drums", "bass")), p=NS(a=full, solid=n / SR), rings=0.0)
+    a = dict(drums=gated, bass=zero, other=zero, vocals=zero)
+    out = mixer.Desk._ring(me, a, 4 * SR, 20 * SR)
+    rest = lambda x, k: float(np.sqrt((x[k * bar + int(1.6 * SR):k * bar + int(1.9 * SR)] ** 2).mean()))
+    assert me.rings > 0.1 and rest(gated, 5) == 0 and rest(out["drums"], 5) > 0.003
+    assert rest(out["drums"], 5) < 0.3 * 0.2             # well under the hits
+    assert np.array_equal(out["drums"][:4 * SR], gated[:4 * SR]) and np.array_equal(out["drums"][20 * SR:], gated[20 * SR:])
+    assert out["bass"] is zero
+    # a beat that keeps going, or a song that has such rests itself, is left as it is
+    steady = dict(a, drums=full)
+    assert mixer.Desk._ring(me, steady, 4 * SR, 20 * SR) is steady
+    me.p = NS(a=gated, solid=n / SR)
+    assert mixer.Desk._ring(me, a, 4 * SR, 20 * SR) is a
+    me.lay = NS(parts=("drums", "bass", "other"))
+    assert mixer.Desk._ring(me, a, 4 * SR, 20 * SR) is a

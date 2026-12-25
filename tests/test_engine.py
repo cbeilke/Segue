@@ -189,9 +189,9 @@ def test_far_apart_tempos_change_with_an_effect_not_a_crossfade():
     a, b = song(120, 30), song(88, 40)
     slower, faster = transition(a, b)[1], transition(b, a)[1]
     assert slower.kind == "brake" and faster.kind in ("build", "riser", "spin")  # it follows from the songs
-    assert slower.note == "not on one beat: tempos too far apart"
+    assert slower.note.startswith("not on one beat: tempos too far apart; brake 1.")
     soft = b[0] * np.interp(np.arange(len(b[0])), (0, 12 * SR), (0.05, 1))[:, None].astype(np.float32)
-    assert transition(a, (soft, b[1]))[1].kind == "wash"
+    assert transition(a, (soft, b[1]))[1].kind == "wash"  # a sudden stop would leave a hole
     assert transition(a, b, effects=())[1].kind == "fade"
 
 

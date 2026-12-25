@@ -94,6 +94,7 @@ class Status:
     left: float = None       # seconds until the next song takes over, if that is known
     sure: bool = False       # it is planned, and not just what is left of the song by the player's clock
     mix: float = None        # seconds until the mix starts, 0 while it plays, None if none is planned
+    wait: float = 0.0        # seconds of the next song still to be heard before its mix can be planned
 
 
 class Engine:
@@ -784,7 +785,14 @@ class Engine:
             state = "paused" if self.paused else self.state
             return Status(state, self.lead / SR, self.target / SR, now, nxt, self.filling,
                           self.songs or len(self.tracks), self.tl.head / SR, self.whole,
-                          *self._countdown(now, nxt))
+                          *self._countdown(now, nxt), self._hearing(nxt))
+
+    def _hearing(self, nxt):
+        """Status.wait: a mix is planned once enough of the next song is there to lay over the old one."""
+        if nxt is None or nxt.state not in ("new", "located") or self.whole or self.ended:
+            return 0.0
+        start = nxt.start if nxt.state == "located" else nxt.hint
+        return float(max(0.0, self._window()[0] - (self.tl.head - start) / SR))
 
     def _countdown(self, now, nxt):
         """Status.left, sure and mix, for the song `now` that the listener hears."""

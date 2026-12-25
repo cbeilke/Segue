@@ -103,7 +103,12 @@ class Beats:
 
     @property
     def period(self):
-        return float(np.polyfit(np.arange(len(self.times)), self.times, 1)[0])
+        """Seconds per beat. Asked for very often, so it is worked out once for each set of times."""
+        kept = self.__dict__.get("_period")
+        if kept is None or kept[0] is not self.times:
+            kept = self.times, float(np.polyfit(np.arange(len(self.times)), self.times, 1)[0])
+            self.__dict__["_period"] = kept
+        return kept[1]
 
     @property
     def bpm(self):

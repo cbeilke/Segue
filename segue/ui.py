@@ -33,6 +33,13 @@ def countdown(s):
     return text
 
 
+def working(s):
+    """What is going on while the next song has no mix yet: most of that time it is still arriving."""
+    if s.wait >= 1:
+        return f"Listening to the start of this song, {int(s.wait + 0.5)} s more before it can be mixed in"
+    return "Working out the transition"
+
+
 class App:
     def __init__(self, media_factory=MediaSession, listener=None, io_factory=devices.AudioIO):
         self.cfg = Settings.load()
@@ -297,7 +304,7 @@ class App:
             self.title["text"] = "Press play in your music app" if s.state == "waiting" else "Playing"
             self.artist["text"] = ""
         self.next["text"] = f"Next: {s.next.title}" if s.next else ""
-        self.how["text"] = "" if not s.next else (s.next.how or "Working out the transition")
+        self.how["text"] = "" if not s.next else (s.next.how or working(s))
         if self.engine.skip:
             self.how["text"] = "Moving on as soon as the next song can be mixed in"
         hunt = self.engine.hunt

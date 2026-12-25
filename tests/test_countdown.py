@@ -148,3 +148,23 @@ def test_words():
     assert text(left=48, sure=True, mix=20.2) == "0:48 left, mix starts in 0:20"
     assert text(left=9, sure=True, mix=0) == "0:09 left, mixing now"
     assert text(left=3725) == "about 62:05 left"
+
+
+def test_window_says_when_it_is_still_listening_to_the_next_song():
+    from segue.ui import working
+    assert working(Status(wait=31.2)) == "Listening to the start of this song, 31 s more before it can be mixed in"
+    assert working(Status(wait=0.4)) == working(Status()) == "Working out the transition"
+
+
+def test_the_wait_for_the_next_song_counts_down_until_its_mix_is_planned():
+    s = Clocked(Drums(), [song(120, 90), song(124, 80, seed=4)], lead=80, max_blend=40)
+    waits = []
+    while s.t < len(s.src):
+        s.step()
+        st = s.e.status()
+        if st.next is not None:
+            waits.append((st.wait, st.next.how))
+    unplanned = [w for w, how in waits if not how]
+    assert unplanned[0] > 40 and min(unplanned) < 1             # 46 s of it are needed for a long overlap
+    assert all(a >= b for a, b in zip(unplanned, unplanned[1:]))
+    assert all(w == 0 for w, how in waits if how)

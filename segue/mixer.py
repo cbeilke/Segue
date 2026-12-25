@@ -40,6 +40,11 @@ SUITS = {
     "build": (0.35, dict(grow=0.35, lift=0.2, tune=-0.15, hit=0.3)),           # it is about to get bigger
     "riser": (0.18, dict(lift=0.35, entry=0.2, grow=0.1, hit=0.3)),            # its beat comes in with force
     "spin": (0.48, dict(far=0.35, fit=-0.25, alike=-0.1, hit=0.3))}            # they have little in common
+# The same for the two that cover a change between songs without a shared beat. Neither is the favorite:
+# melodies and voices dissolve well, and a beat that is stopped dead makes room for any other.
+LEVEL = {
+    "wash": (0.67, dict(driven=-0.3, soft=0.35, fades=0.15)),
+    "spin": (0.33, dict(driven=0.3, soft=0.35, apart=0.15, quiet=-0.3))}
 MAX_STRETCH = 1.08       # tempo difference that any song can absorb
 MAX_RIDE = 1.26          # with "Tempo ride": each song covers part of the distance
 MAX_RIDE_MIX = 1.16      # the same when the songs could not be split into parts
@@ -208,7 +213,7 @@ def make_transition(timeline, listener, a_end, b_start, earliest, budget, **kw):
         p.budget = min(p.last, max(p.budget, 0) + int(2.5 * SR))
         s = _change(p) or _fade(p)
     if s and apart:
-        s.note = apart
+        s.note = apart + (f"; {s.note}" if s.note else "")
     return s
 
 
@@ -442,17 +447,14 @@ def _long_layout_for(p, gb, bed, k0, ends, far, ride, most, have, budget):
                     s0 = p.a_lo + int(round(float(ga.at(first)) * SR))
                     if s0 - PAD < p.earliest:
                         continue
-                    out, glide = [0.0], min(n + pre, 8) * m
-                    for i in range((pre + n) * m):
-                        w = min(1.0, (i + 0.5) / glide)
-                        w = w * w * (3 - 2 * w)
-                        k = first + i
-                        if i >= (pre + own) * m:
-                            k = ks - loop * m + (i - pre * m - turn) % (loop * m)
-                        b = k0 + max(0, i - pre * m)
-                        out.append(out[-1] + float(ga.at(k + 1) - ga.at(k)) * (1 - w) +
-                                   float(gb.at(b + 1) - gb.at(b)) * w)
-                    out = np.array(out)
+                    i = np.arange((pre + n) * m)
+                    w = np.minimum(1.0, (i + 0.5) / (min(n + pre, 8) * m))
+                    w = w * w * (3 - 2 * w)
+                    k = np.where(i >= (pre + own) * m,
+                                 ks - loop * m + (i - pre * m - turn) % max(1, loop * m), first + i)
+                    b = k0 + np.maximum(0, i - pre * m)
+                    out = np.concatenate([[0.0], np.cumsum((ga.at(k + 1) - ga.at(k)) * (1 - w) +
+                                                           (gb.at(b + 1) - gb.at(b)) * w)])
                     if p.b_start + float(gb.at(k0 + n * m)) * SR - s0 - out[-1] * SR <= budget:
                         return Layout(s0, kx, n, 0, 0, k0, out, 0, k0 + n * m, own,
                                       loop if looped else 0, ks, turn, pre, parts)
@@ -572,7 +574,7 @@ class Desk:
         self.rest = p.b[b_out:b_out + self.tail]
         # the moment before `rest`, to fade into it
         self.seam = p.b[max(0, b_out - int(0.03 * SR)):b_out]
-        self.shift, self.clash, self.fit = 0, False, 0.5
+        self.shift, self.clash, self.fit, self.rings = 0, False, 0.5, 0.0
         if self.ai:
             self._harmony(sa, {k: v[int(max(0, gb.at(lay.k0)) * SR):] for k, v in sb.items()})
         else:
@@ -585,7 +587,8 @@ class Desk:
                                   whole_out, glide, lambda k: ga.at(k) * SR + p.a_lo - lo)
              for name, x in sa.items()}
         if self.bed:
-            a = self._lift(a, int(whole_out[max(0, e + lay.turn)]))
+            at = int(whole_out[max(0, e + lay.turn)])
+            a = self._ring(self._lift(a, at), at, int(whole_out[-1]))
         self.before = sum(a.values())[:self.pre]
         self.a = {name: x[self.pre:] for name, x in a.items()}
         # the bar at which B's chords take over from A's
@@ -603,6 +606,29 @@ class Desk:
         if self.bed:
             self._ride()
         self.seed = self._seeded(sb["drums"], gb, lay) if lay.seed and self.ai else None
+
+    def _ring(self, a, at, end):
+        """A loop of drums and bass alone has lost the reverberation that the other parts carried. Where
+        that leaves dead silence between its hits, which the song did not have, a short room rings on."""
+        if not self.ai or "other" in self.lay.parts or end - at < 2 * SR:
+            return a
+
+        def dead(x):  # share of the time, in steps of 50 ms, at which hardly anything sounds
+            k = len(x) // (SR // 20)
+            power = (x[:k * (SR // 20)].astype(np.float64) ** 2).reshape(k, -1).mean(1) if k else np.ones(1)
+            return float((power < np.percentile(power, 90) * 10 ** -4.5).mean())
+        loop = sum(a[k] for k in self.lay.parts)[at:end]
+        holes = dead(loop)
+        if holes < 0.03 or holes < 3 * dead(self.p.a[:int(self.p.solid * SR)][-30 * SR:]) + 0.02:
+            return a
+        ring = 0.8 * fx.reverb(loop, 2.5, end - at)
+        edge = min(SR, (end - at) // 4)
+        ring[:edge] *= np.linspace(0, 1, edge, dtype=np.float32)[:, None]
+        ring[-edge:] *= np.linspace(1, 0, edge, dtype=np.float32)[:, None]
+        self.rings = holes
+        drums = a["drums"].copy()
+        drums[at:end] += ring
+        return dict(a, drums=drums)
 
     def _lift(self, a, at):
         """A's loop, which starts at sample `at`, a little louder where it is much thinner than the full
@@ -1334,6 +1360,20 @@ class Rack:
         self.wet = np.zeros((total, 2), np.float32)
 
 
+def _driven(p):
+    """How much the drums carry the end of the old song, 0 to 1, going by its parts. 0.5 if there is no
+    time to split it."""
+    end = p.a_lo + int(p.solid * SR)
+    lo = max(p.a_lo, end - 12 * SR)
+    sa, _ = p.split(lo, p.a_end + PAD, 0)
+    if not sa or end - lo < 2 * SR:
+        return 0.5
+    sa = {k: v[:end - lo] for k, v in sa.items()}
+    ear = lambda x: float((sosfilt(_EAR, x, axis=0) ** 2).mean()) + 1e-9
+    more = 10 * np.log10(ear(sa["drums"]) / ear(sa["bass"] + sa["other"] + sa["vocals"]))
+    return float(np.clip((more + 12) / 12, 0, 1))
+
+
 def _change(p):
     """Change on the bar line, covered by an effect."""
     ga, gb = p.ga if p.steady(p.ga) else None, p.gb if p.steady(p.gb) else None
@@ -1346,19 +1386,25 @@ def _change(p):
     opening = lv[int(d0 / SR * 2):][:8].mean()
     punch = 1 - float(np.clip((np.percentile(lv, 80) - opening) / 12, 0, 1))
     fades = len(p.a) / SR - p.solid > 3
-    scores = {"wash": 0.47 + 0.4 * (1 - punch) + 0.15 * fades + 0.3 * (ga is None),
-              "echo": 0.9 - 0.6 * abs(punch - 0.5) if ga else 0.45}
+    before, after = level_db(p.a[-8 * SR:], 0.5).mean(), level_db(p.b[d0:d0 + 4 * SR], 0.5)
+    louder = after.mean() - before
+    traits = dict(driven=_driven(p) if ga else 0.0, soft=1 - punch, fades=float(fades),
+                  apart=min(1, abs(np.log(gb.period / ga.period)) / 0.5) if ga and gb else 0.5,
+                  quiet=float(np.clip((before - after[:4].mean() - 8) / 8, 0, 1)))  # leaves a hole
+    scores = {k: start + sum(w * traits[name] for name, w in adds.items())
+              for k, (start, adds) in LEVEL.items() if ga or k == "wash"}
+    scores["echo"] = 0.9 - 0.6 * abs(punch - 0.5) if ga else 0.45
     if ga:
         slower = gb.period / ga.period - 1 if gb else 0
-        louder = level_db(p.b[d0:d0 + 4 * SR], 0.5).mean() - level_db(p.a[-8 * SR:], 0.5).mean()
         # a build-up wins the most head start back, which counts the more the less there is
         scores["build"] = 0.55 + 0.4 * punch + 0.3 * min(1, p.floor_gap / SR / 20)
         scores["brake"] = 0.5 + 0.25 * punch + 0.35 * float(np.clip((slower - 0.1) / 0.3, 0, 1))
-        scores["spin"] = 0.55 + 0.25 * punch + 0.35 * float(np.clip((-slower - 0.05) / 0.3, 0, 1))
         scores["riser"] = 0.5 + 0.25 * punch + 0.3 * float(np.clip(louder / 8, 0, 1))
-    for kind in p.pick(scores):
+    order = p.pick(scores)
+    for kind in order:
         s = _wash(p) if kind == "wash" else _hit(p, kind, ga, gb, d0)
         if s:
+            s.note = ", ".join(f"{k} {scores[k]:.2f}" for k in order[:3])
             return s
     return None
 

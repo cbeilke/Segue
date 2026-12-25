@@ -2,7 +2,7 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.20 (alpha 20)**, built on
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.21 (alpha 21)**, built on
 2026-12-25. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
@@ -50,7 +50,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 512 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 525 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -83,7 +83,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a0.20 dist/Segue-a0.20-Setup.exe dist/Segue-a0.20-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.20 (alpha 20)"
+    gh release create a0.21 dist/Segue-a0.21-Setup.exe dist/Segue-a0.21-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.21 (alpha 21)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -134,6 +134,10 @@ Ideas that explain most of the code:
 - **Drums on the same spot**: `fx.warp` puts all slices with the same hit in them where the map says (it
   used to be up to 12 ms late), and `drum_lag` lines the drums of B up with those of A once both are
   split, because each grid follows its full mix. Measured on real pairs: 8 to 15 ms apart before, 0 to 5 after.
+- **Dead rests** (`Desk._ring`): a loop of drums and bass has lost what the other parts played in its
+  rests. Where 3% or more of the loop is dead silence (45 dB down, in steps of 50 ms) and the song had
+  none, the loop goes through a 2.5 s room at 0.8. Measured on a real dubstep loop: rests at -58 dB before,
+  -15 to -31 dB after, -10 to -19 dB in the song itself. Not heard yet.
 - **Levels** (`_lift`, `_ride`, `arrival`): A's loop is lifted by up to 4 dB where it is thinner than the
   full song was, and comes down under a much quieter B. B's drums and bass take over at the first bar at
   which they are clearly bigger than the loop; A's hi-hats stay until the loop would have ended.
@@ -174,7 +178,17 @@ Ideas that explain most of the code:
   the shares are 23, 18, 14, 12, 9, 8, 8 and 5%. After adding a trait or style, fit them again on real songs.
   Songs that played after the fitting: part swaps in 27% of 48 pairs. It is not a trained model. The log says
   what came close (`Splice.note`). In `_change`, loop builds count for more when head start is short: they
-  win the most back.
+  win the most back. Wash and backspin are scored from `LEVEL` in the same way (`_driven`: drums against
+  the rest in A's last 12 s; `quiet`: a new song that starts too softly for a dead stop). The listener
+  wants neither favored. On 91 real pairs without a shared beat, wash scores above backspin in 47%.
+- **Planning time.** A long overlap took 5 to 15 s to compute, now 3 to 6 s (the same six real changes: 41 s
+  before, 23 s after). What was slow: `Beats.period` fitted a line on every call (now kept per grid),
+  `_long_layout_for` ran beat by beat in Python, `fx.warp` and `fx.warp_tonal` padded and scanned the whole
+  song for each piece (now only the stretch the map points at; the output is the same sample for sample),
+  and `fx.sweep` filtered stretches where the filter was open (now left as captured, with a short fade
+  where the two meet). What is left is mostly the stretching of four parts per song and the two models.
+  The wait a listener sees is something else: 46 s of the next song must arrive before a long overlap
+  can be planned (`Engine._window`). `Status.wait` says how much is missing, and the window shows it.
 - **Stems.** Demucs gives drums, bass and vocals; "other" is the remainder, so the parts always add
   up to the input. If there is no time, the same effects work on the whole mix.
 
