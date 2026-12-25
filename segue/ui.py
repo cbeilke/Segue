@@ -409,7 +409,7 @@ class App:
         effects = {k: tk.BooleanVar(value=k not in self.cfg.off) for k in EFFECTS}
         for i, (k, name) in enumerate(EFFECTS.items()):
             ttk.Checkbutton(grid, text=name, variable=effects[k]).grid(
-                row=i // 3, column=i % 3, sticky="w", padx=(0, 16), pady=1)
+                row=i // 4, column=i % 4, sticky="w", padx=(0, 12), pady=1)  # four across: it has to fit a laptop
 
         def save():
             for k, v in values.items():

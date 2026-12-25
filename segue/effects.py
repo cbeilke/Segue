@@ -173,6 +173,73 @@ def backspin(x, n):
     return (y * (np.minimum(1, u * 40) * np.minimum(1, (1 - u) * 4))[:, None]).astype(np.float32)
 
 
+def wind(x, ratio):
+    """A turntable pushed faster: all of x, with speed and pitch rising to `ratio` times. Shorter than x."""
+    n = int(len(x) / (1 + (ratio - 1) / 3))
+    u = np.arange(n) / n
+    dull = sosfiltfilt(butter(6, 0.45 * SR / ratio, "low", fs=SR, output="sos"), x, axis=0)  # must not alias
+    w = np.minimum(1, np.arange(len(x)) / (0.2 * len(x)))[:, None]  # it starts as it was
+    return read_at(x * (1 - w) + dull * w, len(x) * (u + (ratio - 1) * u ** 3 / 3) /
+                   (1 + (ratio - 1) / 3)).astype(np.float32)
+
+
+def scratch(x, moves, n):
+    """A record pushed forward and pulled back by hand: for each (start, length) in samples, the start
+    of x is played there and back again, fastest in between. n samples long."""
+    y = np.zeros((n, 2), np.float32)
+    for at, size in moves:
+        at, size = int(at), int(size)
+        if size < 64 or at < 0 or at + size > n:
+            continue
+        u = (np.arange(size) + 0.5) / size
+        reach = min(len(x) - 2, 0.6 * size)
+        speed = np.pi * reach / size * np.abs(np.sin(2 * np.pi * u))
+        # a record that stands still makes no sound
+        y[at:at + size] = read_at(x, reach * np.sin(np.pi * u) ** 2) * np.minimum(1, speed / 0.5)[:, None]
+    return y
+
+
+def flanger(x, period, depth=0.7, turns=5):
+    """A jet sweep: x and copies of it that come a moment late and go round again, ever quieter. The
+    moment grows from 0.6 to 6 ms and back once per `period` samples. About as loud as x."""
+    t = np.arange(len(x), dtype=float)
+    delay = SR * (0.0006 + 0.0027 * (1 - np.cos(2 * np.pi * t / period)))
+    y = x + sum(depth ** k * read_at(x, t - k * delay) for k in range(1, turns + 1))
+    return (y / np.sqrt(sum(depth ** (2 * k) for k in range(turns + 1)))).astype(np.float32)
+
+
+def gate(n, edges, duty=0.5):
+    """A fader that is open for the first part of each step between consecutive edges (samples) and shut
+    for the rest. `duty` is that part, one number or one per step."""
+    g, ramp = np.zeros(n, np.float32), int(0.003 * SR)
+    duty = np.broadcast_to(duty, len(edges) - 1)
+    for a, b, part in zip(edges[:-1], edges[1:], duty):
+        a, b = int(max(0, a)), int(min(n, a + part * (b - a)))
+        if b - a < 2 * ramp:
+            continue
+        g[a:b] = 1
+        g[a:a + ramp], g[b - ramp:b] = np.linspace(0, 1, ramp), np.linspace(1, 0, ramp)
+    return g[:, None]
+
+
+def freeze(x, n, size=4096):
+    """The last moment of x held still for n samples, as loud as it was: every note in it rings on at
+    its own pitch."""
+    hop, win = size // 4, np.hanning(size + 1)[:-1][:, None]
+    x = np.pad(x, ((max(0, size + hop - len(x)), 0), (0, 0)))
+    before = np.fft.rfft(x[-size - hop:-hop].sum(1) * win[:, 0])
+    last = np.fft.rfft(x[-size:] * win, axis=0)
+    # how far each note moves on in one step, from how far it moved in the last one
+    even = 2 * np.pi * np.arange(size // 2 + 1) * hop / size
+    step = even + np.angle(last.sum(1) * np.conj(before) * np.exp(-1j * even))
+    y = np.zeros((n + size, 2))
+    for k, at in enumerate(range(0, n + size // 2, hop)):  # the same turn left and right keeps the stereo picture
+        y[at:at + size] += np.fft.irfft(last * np.exp(1j * (k + 1) * step)[:, None], size, axis=0)[:len(y) - at] * \
+            win[:len(y) - at]
+    y = y[size // 2:size // 2 + n]
+    return (y * np.sqrt((x[-size:] ** 2).mean() / ((y ** 2).mean() + 1e-12))).astype(np.float32)
+
+
 # --- filters -------------------------------------------------------------------------------------
 
 _SPIN = butter(4, 6000, "low", fs=SR, output="sos")
@@ -268,6 +335,14 @@ def reverb(x, seconds, n):
     """The reverberation only, n samples long, about as loud as the input."""
     y = fftconvolve(x, _room(seconds), axes=0)[:n]
     return np.pad(y, ((0, n - len(y)), (0, 0))).astype(np.float32)
+
+
+def swell(x, n, seconds=2.5):
+    """The reverberation of x backwards: it rises out of nothing over n samples and stops dead. Its
+    loudest quarter of a second is at 1 RMS."""
+    y = reverb(x, seconds, n)[::-1] * np.minimum(1, np.arange(n) / (0.1 * n + 1))[:, None]
+    k = min(n, SR // 4)
+    return (y / np.sqrt((y[-k:] ** 2).mean() + 1e-12)).astype(np.float32)
 
 
 # --- rhythm --------------------------------------------------------------------------------------

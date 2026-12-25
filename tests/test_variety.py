@@ -39,23 +39,37 @@ def suits(**traits):
     ("filter", dict(fit=1, lift=0, sings=0)),                         # the chords go together
     ("swap", dict(alike=1, busy=1, far=0)),                           # two beats of the same kind
     ("chop", dict(alike=0, busy=1, sings=0, soft=0, tune=0)),         # two different ones
-    ("echo", dict(soft=1, fit=0, lift=0)),                            # the new song is much quieter
-    ("echo", dict(clash=1, fit=0)),
+    ("echo", dict(soft=1, fit=0, lift=0, busy=0.2, far=0)),           # the new song is much quieter
+    ("echo", dict(clash=1, fit=0, soft=0.6, far=0)),                  # the chords do not go together
     ("build", dict(grow=1, lift=0.8, tune=0, sings=0)),               # it gets bigger
     ("riser", dict(lift=1, entry=1, sings=0.3, tune=0.3, busy=0.4)),  # its beat comes in with force
-    ("spin", dict(far=1, fit=0, soft=0, sings=0, tune=0))])           # little in common
+    ("spin", dict(far=1, fit=0, soft=0, sings=0, tune=0, busy=0.2, lift=0)),   # little in common
+    ("dive", dict(tune=1, fit=0.8, busy=0, soft=0.6, hit=0, sings=0.2, alike=0)),   # a melody, and no beat to wait for
+    ("jet", dict(alike=1, busy=1, hit=0, fit=0.6, sings=0, tune=0.2)),         # two beats alike, nothing to build up to
+    ("gate", dict(lift=1, entry=1, sings=0, alike=0, busy=0.3, tune=0.2, grow=0)),  # the new beat arrives with force
+    ("half", dict(far=1, grow=1, soft=0, fit=0.6, alike=0.5, lift=0.2, sings=0.3)),  # far apart in tempo
+    ("breakdown", dict(tune=1, lift=0.8, sings=1, busy=0, grow=0.2, fit=0.3)),  # melodies that can stand alone
+    ("phone", dict(entry=1, lift=0.6, clash=1, fit=0, sings=0, soft=0, tune=0)),    # chords that do not fit
+    ("scratch", dict(busy=0.5, entry=1, alike=0, fit=0, sings=0, lift=0.2, soft=0.5, tune=0))])  # a fresh beat
 def test_each_style_has_songs_that_it_suits_best(style, traits):
     assert suits(**traits) == style
 
 
 def test_no_style_takes_most_of_the_songs():
-    """Part swaps once made up four out of five changes."""
-    rng = np.random.default_rng(0)
+    """Part swaps once made up four out of five changes. Going by what was measured on 187 pairs of real
+    songs (the numbers only: nothing of the songs is in that file), every style is used and none rules."""
+    import json
+    from pathlib import Path
+    real = json.loads((Path(__file__).parent / "real_traits.json").read_text())
+    won = [suits(**dict(zip(real["traits"], row))) for row in real["pairs"]]
+    share = {k: won.count(k) / len(won) for k in mixer.SUITS}
+    assert len(won) > 150 and max(share.values()) < 0.25 and min(share.values()) >= 0.02, share
+    assert share["parts"] > 0.1 and share["filter"] > 0.08          # the two that the listener rated highest
+    rng = np.random.default_rng(0)  # and whatever the songs are like, none wins most of the time
     names = ("fit", "far", "grow", "soft", "alike", "lift", "busy", "tune", "sings")
     won = [suits(hit=float(rng.random() < 0.8), entry=float(rng.random() < 0.25),
                  **dict(zip(names, rng.random(len(names))))) for _ in range(2000)]
-    share = {k: won.count(k) / len(won) for k in mixer.SUITS}
-    assert max(share.values()) < 0.4 and min(share.values()) > 0.01, share
+    assert max(won.count(k) for k in mixer.SUITS) < 0.3 * len(won)
 
 
 def test_neither_wash_nor_backspin_is_the_favorite():
@@ -64,7 +78,7 @@ def test_neither_wash_nor_backspin_is_the_favorite():
     for _ in range(2000):
         t = dict(zip(("driven", "soft", "apart"), rng.random(3)), fades=float(rng.random() < 0.25),
                  quiet=max(0, rng.random() - 0.5))
-        won.append(max(mixer.LEVEL, key=lambda k: mixer.LEVEL[k][0] + sum(
+        won.append(max(("wash", "spin"), key=lambda k: mixer.LEVEL[k][0] + sum(
             w * t[name] for name, w in mixer.LEVEL[k][1].items())))
     assert 0.4 < won.count("wash") / len(won) < 0.6, won.count("wash")
 

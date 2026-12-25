@@ -2,7 +2,7 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.21 (alpha 21)**, built on
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.22 (alpha 22)**, built on
 2026-12-25. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
@@ -24,7 +24,10 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
    Listen to each style (its name is shown under the next song's title) and note what sounds bad.
 2. **The four styles of a0.19** (`_swap`, `_chop`, `_riser`, `_spin`) and the new choice of style. A listener
    liked the first of each, and the new echo out. They have been heard once each, so keep listening.
-3. **Drop to drop since a0.18**: that a new song's drop must be as strong as the old one's was measured on
+3. **The ten styles of a0.22** (`_dive`, `_jet`, `_gate`, `_half`, `_breakdown`, `_phone`, `_scratch`, and
+   `reverse`, `wind`, `_freeze` without a shared beat). Nobody has heard any of them. They were tested on
+   synthetic songs and measured on real ones for levels only. Expect some to need work or to go.
+4. **Drop to drop since a0.18**: that a new song's drop must be as strong as the old one's was measured on
    recorded songs only. Listen for a next song that enters on its verse instead of its drop.
 
 Reviewed live: a0.18 played 24 changes in a row with EDM mode off (19 part swaps, 3 filter sweeps, 2
@@ -50,7 +53,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 525 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 707 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -83,7 +86,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a0.21 dist/Segue-a0.21-Setup.exe dist/Segue-a0.21-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.21 (alpha 21)"
+    gh release create a0.22 dist/Segue-a0.22-Setup.exe dist/Segue-a0.22-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.22 (alpha 22)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -100,7 +103,7 @@ damaged file, not a hijacked GitHub account, because nothing is signed.
 | `segue/mixer.py` | `make_transition`: studies a pair, picks a style, renders a `Splice` |
 | `segue/whole.py` | *Listen first*: a recording without a limit, and the way through all songs of it |
 | `segue/drops.py` | Finds drops, and mixes one song's build-up into the other's drop |
-| `segue/effects.py` | Signal processing: time and pitch stretching, echo, reverb, filters, loops, tape stop |
+| `segue/effects.py` | Signal processing: time and pitch stretching, echo, reverb, filters, loops, tape stop, flanger, gate, scratch, freeze |
 | `segue/media.py` | Which app to follow, and its titles, play, pause, next (Windows media session) |
 | `segue/cable.py` | Which programs send sound into the cable (Windows audio sessions, by ctypes) |
 | `segue/devices.py` | Sound devices and streams (WASAPI) |
@@ -166,21 +169,33 @@ Ideas that explain most of the code:
   tests check this for every style.
 - **Two paths in `mixer.py`.** `_overlap`: tempos within 8% (`MAX_STRETCH`), or 26% with tempo ride
   (`MAX_RIDE`; 16% when songs are not split into parts), both songs on one beat grid, in the styles of
-  `SUITS`. `_change`: everything else, as `_hit` (echo, build, riser, spin, brake) or `_wash`. `_fade` is
-  the last resort.
+  `SUITS`. `_change`: everything else, as `_hit` (echo, build, riser, spin, brake, reverse, wind), `_wash` or
+  `_freeze`. `_fade` is the last resort.
+- **Twenty styles since a0.22**, fifteen of them on one beat. Seven are new there: `_dive` (the mirror of the
+  filter sweep: A under a closing low-pass, B from the top), `_jet` (flanger), and five that do something to
+  the old beat in the last bars before `Desk.moment` and cut it there (`OLD_BEAT`): `_gate`, `_half` (parts
+  stretched to twice their length), `_breakdown` (beat and bass out, needs the stems), `_phone` (300 to
+  3000 Hz) and `_scratch` (B's first beat, there and back). Without a shared beat: `reverse` (B's first beat
+  as a backwards reverb into the bar line), `wind` (A's last bar speeds up, to B's tempo if that is within
+  reach; `_faster` counts double time as the same pulse) and `_freeze` (A's last chord held by a phase
+  vocoder, without the drums; it declines an ending that has faded away). `tests/test_ten.py` says what each
+  must do. Settings lists them four across, or the window is too tall for a small laptop.
 - **Where the new beat hits** (`Desk.moment`): at the usual head start B enters over a loop of A's beat, so
   styles differ in how that beat is handed over. `_echo`, `_build`, `_riser`, `_spin` and `_chop` do it at the
   bar where B's drums come in, or at the start of a phrase near the middle if B has had them all along.
 - **The choice of style is a set of hand-written scores** (`SUITS`), fed by what the models hear
   (`Desk.traits`: 0 to 1 each). It depends on the two songs only: the listener does not want earlier changes
   to matter, but does want variety, as from a real DJ. Up to a0.18 part swaps had a fixed score of 1.0 and
-  won 82% of 96 real pairs. Now each style has a niche, and the start values in `SUITS` were fitted so that
-  the shares are 23, 18, 14, 12, 9, 8, 8 and 5%. After adding a trait or style, fit them again on real songs.
-  Songs that played after the fitting: part swaps in 27% of 48 pairs. It is not a trained model. The log says
-  what came close (`Splice.note`). In `_change`, loop builds count for more when head start is short: they
+  won 82% of 96 real pairs. Now each style has a niche, and the start values in `SUITS` were fitted on real
+  pairs, with both kinds of music counting the same. With fifteen styles: on 107 pairs of varied songs
+  bass swaps lead with 17% and part swaps are 7%, on 89 pairs from a bass music station part swaps lead with
+  25%; no style is above that, and all are used. `tests/real_traits.json` keeps the measured traits of those
+  pairs (numbers only) so that a test can check this. After adding a trait or style, fit them again. It is
+  not a trained model. The log says what came close (`Splice.note`). In `_change`, loop builds count for more when head start is short: they
   win the most back. Wash and backspin are scored from `LEVEL` in the same way (`_driven`: drums against
   the rest in A's last 12 s; `quiet`: a new song that starts too softly for a dead stop). The listener
-  wants neither favored. On 91 real pairs without a shared beat, wash scores above backspin in 47%.
+  wants neither favored. On 164 real pairs without a shared beat, wash scores above backspin in 46%, and
+  the three new styles there take about a tenth each.
 - **Planning time.** A long overlap took 5 to 15 s to compute, now 3 to 6 s (the same six real changes: 41 s
   before, 23 s after). What was slow: `Beats.period` fitted a line on every call (now kept per grid),
   `_long_layout_for` ran beat by beat in Python, `fx.warp` and `fx.warp_tonal` padded and scanned the whole

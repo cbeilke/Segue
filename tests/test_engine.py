@@ -12,8 +12,8 @@ L = Listener(use_ai=False)
 
 
 SHARED = tuple(mixer.SUITS)              # styles for songs on one beat
-STYLES = SHARED + ("wash", "brake")
-APART = ("echo", "build", "riser", "spin", "wash", "brake")  # those that need no shared beat
+STYLES = SHARED + ("wash", "brake", "reverse", "wind", "freeze")
+APART = ("echo", "build", "riser", "spin", "wash", "brake", "reverse", "wind", "freeze")  # need no shared beat
 
 
 @pytest.fixture(autouse=True)
@@ -188,10 +188,11 @@ def test_long_overlap_for_little_head_start(a_bpm, b_bpm, ending, style, layout)
 def test_far_apart_tempos_change_with_an_effect_not_a_crossfade():
     a, b = song(120, 30), song(88, 40)
     slower, faster = transition(a, b)[1], transition(b, a)[1]
-    assert slower.kind == "brake" and faster.kind in ("build", "riser", "spin")  # it follows from the songs
+    assert slower.kind == "brake" and faster.kind in ("build", "riser", "spin", "wind")  # it follows from the songs
     assert slower.note.startswith("not on one beat: tempos too far apart; brake 1.")
     soft = b[0] * np.interp(np.arange(len(b[0])), (0, 12 * SR), (0.05, 1))[:, None].astype(np.float32)
-    assert transition(a, (soft, b[1]))[1].kind == "wash"  # a sudden stop would leave a hole
+    assert transition(a, (soft, b[1]))[1].kind in ("wash", "freeze")  # a sudden stop would leave a hole
+    assert transition(a, (soft, b[1]), effects=tuple(k for k in mixer.EFFECTS if k != "freeze"))[1].kind == "wash"
     assert transition(a, b, effects=())[1].kind == "fade"
 
 
@@ -209,7 +210,7 @@ def test_only_the_two_songs_decide(step):
 
 def test_song_without_a_beat():
     _, s = transition(ambient(40), song(118, 40))
-    assert s.kind in ("wash", "echo", "build", "riser")
+    assert s.kind in ("wash", "echo", "build", "riser", "freeze", "reverse", "wind")
 
 
 class Split:

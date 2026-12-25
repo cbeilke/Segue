@@ -27,24 +27,44 @@ from .effects import limit
 EFFECTS = {              # what can be switched off in Settings
     "parts": "Part swap", "filter": "Filter sweep", "swap": "Bass swap", "chop": "Beat chop",
     "echo": "Echo out", "build": "Loop build", "riser": "Riser", "spin": "Backspin",
-    "wash": "Reverb wash", "brake": "Tape stop", "key": "Key shift", "ride": "Tempo ride"}
+    "wash": "Reverb wash", "brake": "Tape stop",
+    "dive": "Low-pass dive", "jet": "Flanger", "gate": "Gate", "half": "Half-time",
+    "breakdown": "Breakdown", "phone": "Telephone", "scratch": "Scratch",
+    "reverse": "Reverse swell", "wind": "Wind-up", "freeze": "Freeze",
+    "key": "Key shift", "ride": "Tempo ride"}
 # Styles for songs on one beat: a start value, and what each trait of the pair (Desk.traits) adds to it.
 # The start values are set so that each style wins about as often as a DJ would use it. On 107 pairs of
-# real songs: parts 23 %, filter 18, swap 14, riser 12, chop 9, build 8, echo 8, spin 5.
+# real songs (a0.19, eight styles): parts 23 %, filter 18, swap 14, riser 12, chop 9, build 8, echo 8, spin 5.
+# With fifteen styles the kinds of music differ more. On those pairs: swap 17 %, filter 13, chop 11, riser 10,
+# build 8, parts 7, gate 7, scratch 5, jet 4, spin 4, dive 4, breakdown 3, phone 3, half 2, echo 2. On 89 pairs
+# from a bass music station: parts 25 %, filter 11, echo 10, breakdown 10, dive 8, phone 6, scratch 6, half 6,
+# riser 4, jet 4, build 3, spin 3, chop 2, swap 1. tests/real_traits.json holds what was measured on both
+# (numbers only, nothing of the songs).
 SUITS = {
     "parts": (0.55, dict(tune=0.25, sings=0.2, busy=-0.15, fit=0.1)),          # a melody over the old beat
-    "filter": (0.61, dict(fit=0.45, lift=-0.2, entry=-0.1, soft=0.1)),         # chords that go together
-    "swap": (0.39, dict(alike=0.35, busy=0.3, fit=0.1, clash=-0.5, far=-0.1)),  # two beats of one kind
-    "chop": (0.54, dict(busy=0.35, alike=-0.25, sings=-0.2, soft=-0.25, clash=-0.5, hit=0.3)),
-    "echo": (0.61, dict(soft=0.35, clash=0.3, fit=-0.15, entry=0.1)),          # the new song is quieter
-    "build": (0.35, dict(grow=0.35, lift=0.2, tune=-0.15, hit=0.3)),           # it is about to get bigger
-    "riser": (0.18, dict(lift=0.35, entry=0.2, grow=0.1, hit=0.3)),            # its beat comes in with force
-    "spin": (0.48, dict(far=0.35, fit=-0.25, alike=-0.1, hit=0.3))}            # they have little in common
+    "filter": (0.68, dict(fit=0.45, lift=-0.2, entry=-0.1, soft=0.1)),         # chords that go together
+    "swap": (0.56, dict(alike=0.35, busy=0.3, fit=0.1, clash=-0.5, far=-0.1)),  # two beats of one kind
+    "chop": (0.75, dict(busy=0.35, alike=-0.25, sings=-0.2, soft=-0.25, clash=-0.5, hit=0.3)),
+    "echo": (0.50, dict(soft=0.35, clash=0.3, fit=-0.15, entry=0.1)),          # the new song is quieter
+    "build": (0.45, dict(grow=0.35, lift=0.2, tune=-0.15, hit=0.3)),           # it is about to get bigger
+    "riser": (0.37, dict(lift=0.35, entry=0.2, grow=0.1, hit=0.3)),            # its beat comes in with force
+    "spin": (0.63, dict(far=0.35, fit=-0.25, alike=-0.1, soft=-0.2, hit=0.3)),  # they have little in common
+    "dive": (0.64, dict(tune=0.25, fit=0.2, busy=-0.2, soft=0.1, hit=-0.1)),   # a melody to sink away under
+    "jet": (0.80, dict(alike=0.25, busy=0.2, fit=0.1, hit=-0.2, clash=-0.3)),  # no moment to work towards
+    "gate": (0.58, dict(lift=0.25, entry=0.2, sings=-0.15, alike=-0.1, hit=0.3)),
+    "half": (0.41, dict(far=0.35, grow=0.15, soft=-0.2, hit=0.3)),              # hides a change of tempo
+    "breakdown": (0.26, dict(tune=0.25, lift=0.25, entry=0.15, sings=0.1, busy=-0.2, hit=0.3)),  # melodies fill the gap
+    "phone": (0.57, dict(entry=0.25, lift=0.15, clash=0.1, fit=-0.15, sings=-0.2, hit=0.3)),
+    "scratch": (0.55, dict(busy=0.3, entry=0.2, alike=-0.15, fit=-0.1, sings=-0.15, hit=0.3))}
+OLD_BEAT = ("swap", "chop", "build", "riser", "spin", "gate", "half", "breakdown", "phone", "scratch")
 # The same for the two that cover a change between songs without a shared beat. Neither is the favorite:
 # melodies and voices dissolve well, and a beat that is stopped dead makes room for any other.
 LEVEL = {
     "wash": (0.67, dict(driven=-0.3, soft=0.35, fades=0.15)),
-    "spin": (0.33, dict(driven=0.3, soft=0.35, apart=0.15, quiet=-0.3))}
+    "spin": (0.33, dict(driven=0.3, soft=0.35, apart=0.15, quiet=-0.3)),
+    "reverse": (0.84, dict(punch=0.3, driven=-0.3, quiet=-0.3)),               # a swell needs a hit to end on
+    "wind": (0.72, dict(faster=0.45, punch=0.2, quiet=-0.3)),                   # the new song is the faster one
+    "freeze": (0.99, dict(driven=-0.35, fades=-0.1, soft=0.2))}                # a chord to hold, not a beat
 MAX_STRETCH = 1.08       # tempo difference that any song can absorb
 MAX_RIDE = 1.26          # with "Tempo ride": each song covers part of the distance
 MAX_RIDE_MIX = 1.16      # the same when the songs could not be split into parts
@@ -940,7 +960,14 @@ class Desk:
         b[self.body:] = self.rest
         end = np.ones(self.total, np.float32)
         end[-self.tail:] = np.cos(np.linspace(0, np.pi / 2, self.tail)) ** 2
-        return limit(np.concatenate([self.before, a + b + self.wet * end[:, None]]))
+        y = limit(np.concatenate([self.before, a + b + self.wet * end[:, None]]))
+        # the last moment is the recording itself, to the sample, whatever the limiter and effects left
+        k = min(SR // 10, self.tail // 2)
+        if k:
+            r = np.linspace(0, 1, k, dtype=np.float32)[:, None]
+            y[-2 * k:-k] = y[-2 * k:-k] * (1 - r) + self.rest[-2 * k:-k] * r
+            y[-k:] = self.rest[-k:]
+        return y
 
 
 def _beat_first(p, gb, ratio):
@@ -1030,17 +1057,18 @@ def _lay_over(p, gb, ratio, least):
     n = d.n
     traits = d.traits(ratio)
     scores = {k: start + sum(w * traits.get(name, 0.5) for name, w in adds.items())
-              for k, (start, adds) in SUITS.items() if d.ai or k != "parts"}
+              for k, (start, adds) in SUITS.items() if d.ai or k not in ("parts", "breakdown")}
     scores["echo"] += 0.15 * (d.plays(d.a, "vocals", max(0, n - max(1, n // 4) - 1)) is not None)
-    for k in ("swap", "chop", "build", "riser", "spin"):
+    for k in OLD_BEAT:
         if n < 4:  # too short for them
-            scores.pop(k)
+            scores.pop(k, None)
         elif d.plays(d.a, "drums" if d.ai else "other", n - 2) is None:
             scores[k] -= 0.5  # they are made of the old beat
     order = p.pick(scores)
     kind = order[0] if order else "blend"
     y = {"parts": _parts, "filter": _filter, "echo": _echo, "build": _build, "swap": _swap, "chop": _chop,
-         "riser": _riser, "spin": _spin, "blend": _blend}[kind](d)
+         "riser": _riser, "spin": _spin, "dive": _dive, "jet": _jet, "gate": _gate, "half": _half,
+         "breakdown": _breakdown, "phone": _phone, "scratch": _scratch, "blend": _blend}[kind](d)
     detail = f"{EFFECTS.get(kind, 'Blend')}, {n} bars, {p.ga.bpm:.0f} to {gb.bpm:.0f} BPM"
     if d.shift:
         detail += f", key shifted {d.shift:+d}"
@@ -1293,6 +1321,167 @@ def _spin(d):
     return d.finish(ya + spun, yb)
 
 
+def _dive(d):
+    """The old song sinks under a closing filter, and the new one comes down from the top to meet it."""
+    n, a, b, beat = d.n, d.a, d.b, 1 / d.m
+    start = min(2, n / 4) if d.shift else 0
+    vo_a, vo_b, out = d.singers()
+    early = d.arrival(n // 2)
+    full = early or n / 2  # the bar from which B has all of its sound
+    tune_a = a["other"] * d.curve((d.mid - 1, 1), (d.mid, 0)) if d.clash else a["other"]
+    top_a = d.sweep(tune_a + a.get("drums", 0), ((n / 4, 20000), (max(full, n / 4 + 1), 900), (n, 150)), "low")
+    top_a = top_a * d.curve((max(full, 0.6 * n), 1), (n, 0))
+    ba_a, ba_b = d.hand_over("bass", d.bass_line(early), beat)
+    top_b = b["other"] * (d.curve((d.mid - 1, 0), (d.mid, 1)) if d.clash else
+                          d.curve((start, 0), (start + min(2, n / 4), 1)))
+    if d.ai:
+        top_b = top_b + b["drums"] * d.curve((min(start, full / 2), 0), (full - beat, 0.7), (full, 1))
+    clear = min(full, 0.75 * min(n, 10))  # B is not to be thin for too long
+    top_b = d.sweep(top_b, ((start, 2500), (max(start + 1, clear), 25)), "high")
+    ya, yb = top_a + a["bass"] * ba_a, top_b + b["bass"] * ba_b
+    if d.ai:
+        ya, yb = ya + a["vocals"] * vo_a, yb + b["vocals"] * vo_b
+        if out is not None:
+            d.throw(a["vocals"], out, 2 * beat)
+    return d.finish(ya, yb)
+
+
+def _jet(d):
+    """A flanger sweeps through the old song while it leaves."""
+    n, a, b, beat = d.n, d.a, d.b, 1 / d.m
+    start = min(2, n / 4) if d.shift else 0
+    vo_a, vo_b, out = d.singers()
+    early = d.arrival(n // 2)
+    full = early or n / 2
+    first = max(0.0, min(full, n / 2) - 2)  # the bar at which the flanger sets in
+    tune_a = a["other"] * d.curve((d.mid - 1, 1), (d.mid, 0)) if d.clash else a["other"]
+    top_a = tune_a + a.get("drums", 0)
+    lo, wet = int(d.at(first)), d.curve((first, 0), (first + 1, 1))
+    swept = top_a.copy()
+    swept[lo:] = fx.flanger(top_a[lo:], 4 * d.m * d.beat(n / 2))
+    top_a = d.sweep(top_a * (1 - wet) + swept * wet, ((full, 25), (n, 1200)), "high")
+    top_a = top_a * d.curve((max(full, 0.5 * n), 1), (n, 0))
+    d.splash(top_a * d.curve((0.6 * n, 0), (n - 0.5, 1), (n, 0)), 0.4, 2)
+    ba_a, ba_b = d.hand_over("bass", d.bass_line(early), beat)
+    top_b = b["other"] * (d.curve((d.mid - 1, 0), (d.mid, 1)) if d.clash else
+                          d.curve((start, 0), (max(start + 1, min(full, n / 2)), 1)))
+    if d.ai:
+        top_b = top_b + b["drums"] * d.curve((min(start, full / 2), 0), (full - beat, 0.7), (full, 1))
+    ya, yb = top_a + a["bass"] * ba_a, top_b + b["bass"] * ba_b
+    if d.ai:
+        ya, yb = ya + a["vocals"] * vo_a, yb + b["vocals"] * vo_b
+        if out is not None:
+            d.throw(a["vocals"], out, 2 * beat)
+    return d.finish(ya, yb)
+
+
+def _old(d, hit):
+    """All of the old song up to bar `hit`, for the styles that do something to it before the new beat."""
+    vo_a, _, out = d.singers(hit)
+    ya = d.a["other"] + d.a["bass"] + d.a.get("drums", 0)
+    if d.ai:
+        ya = ya + d.a["vocals"] * vo_a
+        if out is not None and out < hit - 1:
+            d.throw(d.a["vocals"], out, 2 / d.m)
+    return ya
+
+
+def _last(d, hit, most=2, longest=9.0):
+    """How many bars before the hit an effect on the old beat lasts."""
+    return next((r for r in (most, 2, 1) if r < hit and d.at(hit) - d.at(hit - r) < longest * SR), 1)
+
+
+def _gate(d):
+    """The old song is chopped into bursts that get shorter and faster, and the new beat lands in the gap."""
+    hit = d.until = d.moment() or d.n
+    r = _last(d, hit)
+    steps = np.concatenate([np.full(r * d.m, 0.5), np.full(2 * r * d.m, 0.25)])  # in beats
+    edges = d.at(hit - r + np.concatenate([[0], np.cumsum(steps)]) / d.m)
+    lo, hi = int(edges[0]), int(edges[-1])
+    g = np.ones((d.total, 1), np.float32)
+    g[lo:hi] = fx.gate(hi - lo, edges - edges[0], np.linspace(0.75, 0.45, len(steps)))
+    g[hi:] = 0
+    ya = _old(d, hit) * g
+    d.splash(ya * d.curve((hit - r, 0), (hit - r + 0.25, 1), (hit, 1), (hit + 0.01, 0)), 0.35, 1.5)
+    return d.finish(ya, d.held(hit, 1 if d.ai else 0.7))
+
+
+def _half(d):
+    """The old song drops to half speed for its last bars, then the new beat hits at full speed."""
+    hit = d.until = d.moment() or d.n
+    r = _last(d, hit)
+    lo, hi = int(d.at(hit - r)), int(d.at(hit))
+    k = np.linspace(0, 1, r * d.m + 1)  # its half beats become beats
+    vo_a, _, out = d.singers(hit)
+    tune = d.a["other"] + (d.a["vocals"] * vo_a if d.ai else 0)
+    beat = d.a["bass"] + d.a.get("drums", 0)
+    if d.ai and out is not None and out < hit - 1:
+        d.throw(d.a["vocals"], out, 2 / d.m)
+    ya = tune + beat
+    slow = sum(fx.render(x[lo:lo + (hi - lo) // 2 + PAD], k * ((hi - lo) // 2), k * (hi - lo), None, tonal,
+                         0.012)[:hi - lo] for x, tonal in ((tune, True), (beat, False)))
+    edge = int(0.008 * SR)
+    ramp = np.linspace(0, 1, edge, dtype=np.float32)[:, None]
+    slow[:edge] = ya[lo:lo + edge] * (1 - ramp) + slow[:edge] * ramp
+    slow[-edge:] *= 1 - ramp
+    ya[lo:lo + len(slow)] = slow
+    ya[lo + len(slow):] = 0
+    ya = d.sweep(ya, ((hit - r, 20000), (hit, 3000)), "low")  # it sinks as it slows
+    d.splash(ya * d.curve((hit - 1, 0), (hit, 1), (hit + 0.01, 0)), 0.4, 2)
+    return d.finish(ya, d.held(hit, 1 if d.ai else 0.7))
+
+
+def _breakdown(d):
+    """The old beat and bass drop away and leave the melodies to themselves for a bar or two. Then the
+    new beat comes in with a crash."""
+    a, hit = d.a, d.moment() or d.n
+    r = _last(d, hit)
+    s = d.until = hit - r
+    hi = int(d.at(hit))
+    vo_a, _, out = d.singers(hit)
+    cut, gone = d.curve((s - 0.02, 1), (s, 0)), d.curve((s, 1), (hit, 0))
+    rhythm = a["bass"] + a.get("drums", 0)
+    tune = a["other"] * gone
+    loud = float(np.sqrt((sum(a.values())[int(d.at(max(0, s - 1))):int(d.at(s))] ** 2).mean()))
+    d.throw(rhythm + a["other"], s, 2 / d.m, 0.9, 0.62)
+    d.splash(tune * d.curve((s, 0), (s + 0.5, 1), (hit, 1), (hit + 0.01, 0)), 0.5, 2.5)
+    ya = rhythm * cut + tune
+    if d.ai:
+        ya = ya + a["vocals"] * vo_a * gone
+        if out is not None and out < hit - 1:
+            d.throw(a["vocals"], out, 2 / d.m)
+    crash = fx.impact(min(d.total - hi, int(2.5 * SR)))
+    d.wet[hi:hi + len(crash)] += crash * loud * 0.5
+    return d.finish(ya, d.held(hit))
+
+
+def _phone(d):
+    """The old song shrinks to the sound of a small radio, and the new beat opens everything up again."""
+    hit = d.until = d.moment() or d.n
+    r = _last(d, hit, 4, 16.0)
+    s, lo, hi = hit - r, int(d.at(hit - r)), int(d.at(hit))
+    ya = _old(d, hit)
+    loud = float(np.sqrt((ya[lo:hi] ** 2).mean()))
+    ya = d.sweep(d.sweep(ya, ((s, 25), (s + r / 2, 300), (hit, 400)), "high"),
+                 ((s, 20000), (s + r / 2, 3600), (hit, 3000)), "low")
+    ya[lo:hi] = _filled(ya[lo:hi], 0.6 * loud, 4)  # so narrow, it would nearly be gone
+    ya = ya * d.curve((hit - 0.01, 1), (hit, 0))
+    return d.finish(ya, d.held(hit, 1 if d.ai else 0.7))
+
+
+def _scratch(d):
+    """The new song's first beat is scratched in over the end of the old one, then let go on the bar line."""
+    hit = d.until = d.moment() or d.n
+    hi, beat = int(d.at(hit)), d.beat(hit - 1)
+    ya, yb = _old(d, hit), d.held(hit, 1 if d.ai else 0.7)
+    record = sum(d.b.values())[hi:hi + int(min(0.45 * SR, beat))]
+    # (beats before the hit, length in beats): two pushes, two quick ones, and a last pull
+    moves = [(d.at(hit - k / d.m), n * beat) for k, n in ((2, 0.5), (1.5, 0.5), (1, 0.25), (0.75, 0.25), (0.5, 0.5))]
+    ya = ya * (1 - 0.4 * d.curve((hit - 2 / d.m - 0.02, 0), (hit - 2 / d.m, 1))) * \
+        d.curve((hit - 0.01, 1), (hit, 0))
+    return d.finish(ya + 0.9 * fx.scratch(record, moves, d.total), yb)
+
+
 def _build(d):
     """The old song is caught in a loop that gets shorter and climbs, then the new one drops."""
     a, b, beat = d.a, d.b, 1 / d.m
@@ -1374,6 +1563,14 @@ def _driven(p):
     return float(np.clip((more + 12) / 12, 0, 1))
 
 
+def _faster(ga, gb):
+    """How many times as fast the new song is, as it is felt: twice as fast is the same pulse again."""
+    if not (ga and gb):
+        return 1.0
+    r = ga.period / gb.period
+    return float(r / 2 ** np.round(np.log2(r)))  # between 0.71 and 1.41
+
+
 def _change(p):
     """Change on the bar line, covered by an effect."""
     ga, gb = p.ga if p.steady(p.ga) else None, p.gb if p.steady(p.gb) else None
@@ -1390,9 +1587,10 @@ def _change(p):
     louder = after.mean() - before
     traits = dict(driven=_driven(p) if ga else 0.0, soft=1 - punch, fades=float(fades),
                   apart=min(1, abs(np.log(gb.period / ga.period)) / 0.5) if ga and gb else 0.5,
-                  quiet=float(np.clip((before - after[:4].mean() - 8) / 8, 0, 1)))  # leaves a hole
+                  quiet=float(np.clip((before - after[:4].mean() - 8) / 8, 0, 1)),  # leaves a hole
+                  punch=punch, faster=float(np.clip((_faster(ga, gb) - 1.1) / 0.3, 0, 1)))
     scores = {k: start + sum(w * traits[name] for name, w in adds.items())
-              for k, (start, adds) in LEVEL.items() if ga or k == "wash"}
+              for k, (start, adds) in LEVEL.items() if ga or k in ("wash", "freeze")}
     scores["echo"] = 0.9 - 0.6 * abs(punch - 0.5) if ga else 0.45
     if ga:
         slower = gb.period / ga.period - 1 if gb else 0
@@ -1402,7 +1600,7 @@ def _change(p):
         scores["riser"] = 0.5 + 0.25 * punch + 0.3 * float(np.clip(louder / 8, 0, 1))
     order = p.pick(scores)
     for kind in order:
-        s = _wash(p) if kind == "wash" else _hit(p, kind, ga, gb, d0)
+        s = _wash(p) if kind == "wash" else _freeze(p) if kind == "freeze" else _hit(p, kind, ga, gb, d0)
         if s:
             s.note = ", ".join(f"{k} {scores[k]:.2f}" for k in order[:3])
             return s
@@ -1410,7 +1608,8 @@ def _change(p):
 
 
 def _hit(p, kind, ga, gb, d0, may_hold=True):
-    """Echo out, loop build, riser, tape stop or backspin, with B's first downbeat right after it."""
+    """Echo out, loop build, riser, tape stop, backspin, reverse swell or wind-up, with B's first downbeat
+    right after it."""
     per_a = ga.period if ga else 0.5
     per_b = gb.period if gb else per_a
     m = ga.meter if ga else 4
@@ -1429,6 +1628,8 @@ def _hit(p, kind, ga, gb, d0, may_hold=True):
     edges = np.concatenate([[0], np.cumsum(steps)])
     stop = int(np.clip(2 * per_a, 0.7, 1.4) * SR)
     pause = int((0.1 if kind == "brake" else 0.03) * SR)
+    # how much faster the old record gets: up to the new tempo, if that is within reach
+    speed = float(np.clip(_faster(ga, gb), 1.25, 1.42)) if _faster(ga, gb) > 1.05 else 1.3
     for end in ends:
         # repeats of A's last two bars
         low = p.floor_gap / SR
@@ -1445,6 +1646,8 @@ def _hit(p, kind, ga, gb, d0, may_hold=True):
                 length += int(edges[-1]) - bar
             elif kind in ("brake", "spin"):
                 length += stop // 2 + pause
+            elif kind == "wind":
+                length -= bar - int(bar / (1 + (speed - 1) / 3))
             if p.b_start + d0 - s0 - length <= p.budget:
                 break
         else:
@@ -1482,6 +1685,8 @@ def _hit(p, kind, ga, gb, d0, may_hold=True):
         if kind == "spin":  # the record is grabbed, which is a cut, but not a click
             k = len(a) - pause - stop
             a[k - fade:k] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+    elif kind == "wind":
+        a = np.concatenate([a[:-bar], fx.wind(a[-bar:], speed)])
     n = len(a)
     d = Rack(n + tail)
     dry = np.zeros((d.total, 2), np.float32)
@@ -1510,6 +1715,16 @@ def _hit(p, kind, ga, gb, d0, may_hold=True):
         d.splash(dry * np.clip((np.arange(d.total) - n + bar) / bar, 0, 1)[:, None].astype(np.float32), 0.35, 1.8)
         crash = fx.impact(min(tail, int(2.5 * SR)))
         d.wet[n:n + len(crash)] += crash * loud * 0.5
+    elif kind == "reverse":  # the new song's first beat, backwards, so that it is drawn in
+        rise = min(n - PAD, bar)
+        loud = float(np.sqrt((dry[n - rise:n] ** 2).mean()))
+        d.wet[n - rise:n] += fx.swell(p.b[d0:d0 + int(min(per_b, 0.6) * SR)], rise) * loud * 0.9
+        dry[n - rise:n] *= np.linspace(1, 0.5, rise, dtype=np.float32)[:, None]  # the old song makes room
+        dry[n - fade:n] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+    elif kind == "wind":
+        dry[n - fade:n] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+        d.splash(dry * np.clip((np.arange(d.total) - n + bar // 2) / (bar // 2), 0, 1)[:, None].astype(np.float32),
+                 0.3, 1.5)
     else:
         d.splash(np.pad(dry[:n - stop // 2], ((0, d.total - n + stop // 2), (0, 0))) *
                  np.clip((np.arange(d.total) - n + bar) / bar, 0, 1)[:, None].astype(np.float32), 0.35, 1.8)
@@ -1590,6 +1805,38 @@ def _wash(p):
     if shift:
         detail += f", key shifted {shift:+d}"
     return Splice(s0, y, p.b_start + over + tail, "wash", detail, pre)
+
+
+def _freeze(p):
+    """The old song's last chord is held still, and the new song begins underneath it."""
+    pre, tail, hold = 3 * SR, 7 * SR, 5 * SR
+    for t in (p.solid, len(p.a) / SR):
+        end = p.a_lo + int(t * SR)
+        s0 = end - pre
+        if s0 - PAD >= max(p.earliest, p.a_lo) and p.b_start - end <= p.budget and len(p.b) > tail + SR:
+            break
+    else:
+        return None
+    old = p.a_audio(s0, end)
+    if level_db(old[-SR // 2:], 0.5).mean() < np.percentile(level_db(p.a, 0.5), 60) - 15:
+        return None  # it has all but faded away: there is no chord left to hold
+    sa, _ = p.split(s0 - PAD, end + PAD, 0)
+    # drums held still are only noise, so they are left out where the parts are known
+    chord = (sa["other"] + sa["vocals"] + sa["bass"])[PAD:PAD + pre] if sa else old
+    rise = SR // 2
+    held = fx.freeze(chord[-int(0.4 * SR):], rise + hold)
+    held *= np.interp(np.arange(len(held)), [0, rise, rise + SR, len(held)], [0, 1, 1, 0])[:, None].astype(
+        np.float32) ** 2
+    y = np.zeros((pre + tail, 2), np.float32)
+    y[:pre] = old
+    y[pre - rise // 2:pre] *= np.linspace(1, 0, rise // 2, dtype=np.float32)[:, None] ** 2
+    y[pre - rise:pre + hold] += held
+    b = p.b[:tail]
+    # the new song comes up under the chord, and is itself at the end
+    y[pre:] += b * np.interp(np.arange(tail), [0, 3 * SR], [0.5, 1])[:, None].astype(np.float32)
+    y = limit(y)
+    y[-SR // 10:] = b[-SR // 10:]
+    return Splice(s0, y, p.b_start + tail, "freeze", f"Freeze, {hold / SR:.0f} s", pre)
 
 
 # --- nothing else fits ---------------------------------------------------------------------------
