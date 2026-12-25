@@ -141,7 +141,7 @@ Log: `%APPDATA%\Segue\segue.log`
 ## Versions
 
 - **a0.23**: when the chords of two songs clash, the new song is heard almost from its start. Before, *Echo out*,
-  *Loop build* and six other styles could keep it silent for up to 30 seconds and then burst in.
+  *Loop build* and seven other styles could keep it silent for up to 30 seconds and then burst in.
 - **a0.22**: ten more transition styles, which makes twenty: *Low-pass dive*, *Flanger*, *Gate*,
   *Half-time*, *Breakdown*, *Telephone*, *Scratch*, *Reverse swell*, *Wind-up* and *Freeze*. Each can be
   switched off in Settings.
