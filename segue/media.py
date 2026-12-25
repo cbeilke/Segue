@@ -108,6 +108,8 @@ class Follower:
                 self.before = self.left_at[0] - (now - self.left_at[1]), now
         self.clock = position, end, now
         self.left_at = end - position, now
+        if not self.before or now - self.before[1] > 5:  # else it may be the clock of the next song
+            self.e.ends_in(max(0, end - position))
 
     def gone(self):
         """The player that is followed is not there. Browsers take theirs away for a moment between two

@@ -157,7 +157,19 @@ def brake(x, n):
     return (y * np.minimum(1, (1 - u) * 5)[:, None]).astype(np.float32)
 
 
+def backspin(x, n):
+    """A record spun back by hand for n samples: it races backwards from the end of x, then runs out."""
+    u = np.arange(n) / n
+    speed = 4 * np.minimum(1, u / 0.12) * (1 - u) ** 1.2
+    x = sosfiltfilt(_SPIN, x, axis=0) if len(x) > 100 else x  # four times as fast must not alias
+    y = read_at(x, len(x) - 1 - np.cumsum(speed))
+    return (y * (np.minimum(1, u * 40) * np.minimum(1, (1 - u) * 4))[:, None]).astype(np.float32)
+
+
 # --- filters -------------------------------------------------------------------------------------
+
+_SPIN = butter(4, 6000, "low", fs=SR, output="sos")
+
 
 def sweep(x, points, kind):
     """High- or low-pass whose cutoff glides through (sample, Hz) points, with a little emphasis at
@@ -264,6 +276,14 @@ def riser(n):
     y = sweep(sweep(x, ((0, 300), (n, 5000)), "high"), ((0, 1500), (n, 12000)), "low")
     y *= (np.linspace(0, 1, n) ** 2)[:, None]
     return (y / np.sqrt((y[-SR // 4:] ** 2).mean() + 1e-12)).astype(np.float32)
+
+
+def impact(n):
+    """The crash after a riser: noise that falls in pitch and dies away, starting at 1 RMS."""
+    x = np.random.default_rng(5).normal(0, 1, (n, 2)).astype(np.float32)
+    y = sweep(x, ((0, 9000), (n, 500)), "low")
+    y *= np.exp(-5 * np.arange(n) / n)[:, None] * np.minimum(1, (n - np.arange(n)) / (0.1 * n))[:, None]
+    return (y / np.sqrt((y[:SR // 8] ** 2).mean() + 1e-12)).astype(np.float32)
 
 
 def limit(x, ceiling=0.98):

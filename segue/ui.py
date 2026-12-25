@@ -20,6 +20,19 @@ BG, PANEL, TEXT, DIM, ACCENT, WARN = "#16171b", "#202228", "#f2f2f4", "#9a9da8",
 CABLE_URL = "https://vb-audio.com/Cable/"
 
 
+def countdown(s):
+    """What is left of the song that is heard, and when the mix starts. "" when that is not known."""
+    if s.left is None:
+        return ""
+
+    def clock(seconds):
+        return f"{int(seconds + 0.5) // 60}:{int(seconds + 0.5) % 60:02d}"
+    text = f"{'' if s.sure else 'about '}{clock(s.left)} left"
+    if s.mix is not None:
+        text += f", mix starts in {clock(s.mix)}" if s.mix > 0 else ", mixing now"
+    return text
+
+
 class App:
     def __init__(self, media_factory=MediaSession, listener=None, io_factory=devices.AudioIO):
         self.cfg = Settings.load()
@@ -75,7 +88,12 @@ class App:
             w = ttk.Label(f, style=style, wraplength=430, justify="left")
             w.pack(anchor="w", **pack)
             return w
-        self.state = label("Dim.TLabel")
+        row = ttk.Frame(f)
+        row.pack(fill="x")
+        self.state = ttk.Label(row, style="Dim.TLabel")
+        self.state.pack(side="left")
+        self.left = ttk.Label(row)
+        self.left.pack(side="right")
         self.title = label("Title.TLabel", pady=(10, 0))
         self.artist = label("Dim.TLabel")
         self.next = label("TLabel", pady=(16, 0))
@@ -233,6 +251,7 @@ class App:
     def _show(self):
         on = self.io is not None
         L = self.listener
+        self.left["text"] = ""
         if L is not None and L.hardware and not self.loading:
             split = f", splits songs {L.stem_speed:.0f}x faster than they play" \
                 if L.stem_model is not None and L.stem_speed >= 2 else ""
@@ -271,6 +290,7 @@ class App:
             self.artist["text"] = f"Listening ahead to {s.now.title}" if s.now else \
                 "Listening ahead"
         elif s.now:
+            self.left["text"] = countdown(s)
             self.title["text"] = s.now.title
             self.artist["text"] = s.now.artist
         else:
@@ -382,7 +402,7 @@ class App:
         effects = {k: tk.BooleanVar(value=k not in self.cfg.off) for k in EFFECTS}
         for i, (k, name) in enumerate(EFFECTS.items()):
             ttk.Checkbutton(grid, text=name, variable=effects[k]).grid(
-                row=i // 2, column=i % 2, sticky="w", padx=(0, 24), pady=1)
+                row=i // 3, column=i % 3, sticky="w", padx=(0, 16), pady=1)
 
         def save():
             for k, v in values.items():

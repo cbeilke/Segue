@@ -60,6 +60,7 @@ class Track:
     drops: list = None   # its drops, once it was looked at as a whole
     entry: int = 0       # sample at which a recorded mix enters it
     number: int = 0      # its place in a recorded mix
+    end: int = 0         # sample at which it ends, going by the player's clock; 0 if that is not known
 
     @property
     def key(self):
@@ -90,6 +91,9 @@ class Status:
     songs: int = 0           # recorded so far, or in the mix
     seconds: float = 0.0     # how much is recorded
     whole: bool = False      # everything is recorded before it is mixed
+    left: float = None       # seconds until the next song takes over, if that is known
+    sure: bool = False       # it is planned, and not just what is left of the song by the player's clock
+    mix: float = None        # seconds until the mix starts, 0 while it plays, None if none is planned
 
 
 class Engine:
@@ -165,6 +169,13 @@ class Engine:
             self.ended = False
             if skipped and not self.hunt and not self.whole:
                 self._move_on()
+
+    def ends_in(self, seconds):
+        """The player says how much is left of the song that is being captured."""
+        with self.lock:
+            if self.tracks and not (self.whole and self.state != "recording"):
+                endless = seconds > 12 * 3600  # such as a live stream
+                self.tracks[-1].end = 0 if endless else self.tl.head + int(seconds * SR)
 
     # -- transport ------------------------------------------------------------------------------
     def hold(self):
@@ -772,4 +783,26 @@ class Engine:
                     nxt = t
             state = "paused" if self.paused else self.state
             return Status(state, self.lead / SR, self.target / SR, now, nxt, self.filling,
-                          self.songs or len(self.tracks), self.tl.head / SR, self.whole)
+                          self.songs or len(self.tracks), self.tl.head / SR, self.whole,
+                          *self._countdown(now, nxt))
+
+    def _countdown(self, now, nxt):
+        """Status.left, sure and mix, for the song `now` that the listener hears."""
+        s, at, first = self.splice, self.p, 0  # `first`: samples to be heard before `at`
+        if s is not None:
+            if self.splice_pos < s.b_at:
+                return (s.b_at - self.splice_pos) / SR, True, 0.0
+            at, first = s.src_in, len(s.audio) - self.splice_pos
+        if now is None or self.skip:
+            return None, False, None
+        if nxt is None:
+            end, sure = (self.tl.head, True) if self.ended else (now.end, False)
+        else:
+            mix = next((m for m in self.pending if m.src_out <= nxt.start <= m.src_in), None)
+            if mix is not None and nxt.state == "done":
+                start = first + mix.src_out - at
+                return (start + mix.b_at) / SR, True, start / SR if len(mix.audio) else None
+            end = nxt.hint if nxt.state == "new" else nxt.prev_end
+            sure = nxt.state == "done" and bool(nxt.how)  # else it is being worked out
+        left = first + end - at
+        return (left / SR, sure, None) if left > 0 else (None, False, None)

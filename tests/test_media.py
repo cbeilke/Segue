@@ -9,6 +9,7 @@ from segue.media import (PAUSED, PLAYING, Follower, MediaSession, choose, name_o
 class Rec:
     def __init__(self):
         self.calls, self.quiet, self.asked_at, self.finished = [], 0.0, None, None
+        self.left = None
 
     def track(self, title, artist="", album="", skipped=False, finished=False):
         self.finished = finished
@@ -16,6 +17,9 @@ class Rec:
 
     def quiet_for(self):
         return self.quiet
+
+    def ends_in(self, seconds):
+        self.left = seconds
 
     def __getattr__(self, name):
         if name in ("pause", "resume", "finish"):
@@ -53,6 +57,15 @@ def test_song_change_by_the_listener(f):
     play(f, 1, 60)
     play(f, 60, 61, "B", begin=60)
     assert f.e.calls == [("track", "B", "Album", True)] and not f.e.finished
+
+
+def test_time_left_is_passed_on(f):
+    play(f, 1, 60)
+    assert 140 < f.e.left < 141
+    play(f, 60, 62, length=100, begin=60)      # a browser: the clock of the next song, before its title
+    assert 140 < f.e.left < 141
+    play(f, 62, 63, "B", length=100, begin=60)
+    assert 97 < f.e.left < 98
 
 
 def test_length_not_reported(f):

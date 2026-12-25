@@ -11,7 +11,9 @@ from segue.timeline import Timeline
 L = Listener(use_ai=False)
 
 
-STYLES = ("parts", "filter", "echo", "build", "wash", "brake")
+SHARED = tuple(mixer.SUITS)              # styles for songs on one beat
+STYLES = SHARED + ("wash", "brake")
+APART = ("echo", "build", "riser", "spin", "wash", "brake")  # those that need no shared beat
 
 
 @pytest.fixture(autouse=True)
@@ -157,7 +159,7 @@ def test_the_new_song_is_not_heard_starting_twice(a_bpm, b_bpm, layout, monkeypa
     assert min(np.abs(rhythm[i:i + n]).max() for i in range(0, start - n, n)) > 0.01
 
 
-@pytest.mark.parametrize("style", ["parts", "filter", "echo", "build"])
+@pytest.mark.parametrize("style", SHARED)
 @pytest.mark.parametrize("a_bpm,b_bpm,ending", [(120, 124, "cold"), (96, 110, "cold"), (120, 88, "cold"),
                                                 (124, 160, "cold"), (128, 126, "fade")])
 def test_long_overlap_for_little_head_start(a_bpm, b_bpm, ending, style, layout):
@@ -186,28 +188,28 @@ def test_long_overlap_for_little_head_start(a_bpm, b_bpm, ending, style, layout)
 def test_far_apart_tempos_change_with_an_effect_not_a_crossfade():
     a, b = song(120, 30), song(88, 40)
     slower, faster = transition(a, b)[1], transition(b, a)[1]
-    assert (slower.kind, faster.kind) == ("brake", "build")  # the effect follows from the songs
+    assert slower.kind == "brake" and faster.kind in ("build", "riser", "spin")  # it follows from the songs
     assert slower.note == "not on one beat: tempos too far apart"
     soft = b[0] * np.interp(np.arange(len(b[0])), (0, 12 * SR), (0.05, 1))[:, None].astype(np.float32)
     assert transition(a, (soft, b[1]))[1].kind == "wash"
     assert transition(a, b, effects=())[1].kind == "fade"
 
 
-@pytest.mark.parametrize("step, style", [(3, "Part swap"), (0, "Filter sweep")])
-def test_only_the_two_songs_decide(step, style):
-    """Chords that fit get a sweep, others a part swap, however often it was used before."""
+@pytest.mark.parametrize("step", [3, 0])
+def test_only_the_two_songs_decide(step):
+    """Pairs of one kind get one style, however often it was used before."""
     songs = [song(b, 40, 45 + step * (i % 2), seed=i) for i, b in enumerate((120, 124, 118, 122, 126))]
     s = Sim(Drums(), songs, lead=90, max_blend=40)
     how = {}
     while s.t < len(s.src):
         s.step()
         how.update((t.title, t.how) for t in s.e.tracks if t.how)
-    assert len(how) == 4 and all(h.startswith(style) for h in how.values()), how
+    assert len(how) == 4 and len({h.split(",")[0] for h in how.values()}) == 1, how
 
 
 def test_song_without_a_beat():
     _, s = transition(ambient(40), song(118, 40))
-    assert s.kind in ("wash", "echo", "build")
+    assert s.kind in ("wash", "echo", "build", "riser")
 
 
 class Split:
@@ -230,8 +232,7 @@ def test_styles_with_separate_parts(style, bpm):
     tl, s = transition(song(120, 30), song(bpm, 40, seed=5), effects=(style, "key", "ride"),
                        listener=Split())
     # 88 is too far for the songs to meet halfway, but the old beat can go all the way
-    assert s.kind == (style if bpm == 88 or style in ("parts", "filter", "echo", "build") else
-                      "blend")
+    assert s.kind == (style if bpm == 88 or style in SHARED else "blend")
     assert np.abs(s.audio).max() <= 1 and np.isfinite(s.audio).all()
     if s.kind != "fade":
         assert np.array_equal(s.audio[-2000:], tl.get(s.src_in - 2000, s.src_in))
@@ -473,7 +474,7 @@ def test_the_last_bars_are_not_repeated_for_long(bpm, times):
 def test_moving_on_starts_at_once_and_repeats_nothing(b_bpm, style, layout):
     tl, s = transition(song(120, 90), song(b_bpm, 60, seed=5), played=60, budget=18, floor_gap=20 * SR,
                        max_blend=40, listener=Drums(), effects=(style,), leaving=True)
-    apart = b_bpm == 88 and style in ("parts", "filter")  # they need a shared beat
+    apart = b_bpm == 88 and style not in APART
     assert s.kind in (style, "fade" if apart else "blend") and "play" not in s.detail, s.detail
     earliest = tl.head - 40 * SR - 1 * SR - 60 * SR
     assert 0 <= s.src_out - earliest < 4.5 * SR
@@ -518,12 +519,12 @@ def test_a_build_up_does_not_thin_out_for_long(bpm, layout):
     _, s = transition(a, b, effects=("build", "ride"), **kw)
     d = layout[0][0]
     assert s.kind == "build"
-    end = d.pre + int(d.at(d.n))
-    k = SR // 2
-    level = np.array([np.sqrt((s.audio[i:i + k] ** 2).mean()) for i in range(end - 10 * SR, end, k)])
-    assert (level[:8] > 0.5 * np.median(level[:4])).all()  # still full 6 s before the drop
-    _, s = transition(a, b, **kw)
-    assert s.kind != "build"  # over 18 s, the new song would wait too long
+    end = d.pre + int(d.at(d.until))
+    k = int(2 * d.beat(1))
+    level = np.array([np.sqrt((s.audio[i:i + k] ** 2).mean()) for i in range(end - 6 * k, end, k)])
+    assert (level[:4] > 0.5 * np.median(level[:3])).all()  # still full a bar before the drop
+    # the new song is there meanwhile, and does not wait for its beat until the very end
+    assert d.until < d.n and np.abs(d.held(d.until)[SR:2 * SR]).max() > 0.01
 
 
 def test_a_song_without_a_beat_to_loop_may_use_all_that_is_spare(layout, monkeypatch):

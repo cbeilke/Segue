@@ -1,4 +1,4 @@
-# Segue a0.18 (alpha 18)
+# Segue a0.20 (alpha 20)
 
 DJ-style transitions for Apple Music, YouTube Music, Spotify and other music apps on Windows. Segue
 sits between the music app and your speakers. It listens a minute or more ahead of you, works out where
@@ -10,7 +10,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a0.18-Setup.exe** from
+1. Download **Segue-a0.20-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -31,7 +31,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
   *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.18-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.20-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -39,7 +39,8 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 
 ## Use
 
-Open Segue, then play an album or playlist. After the head start, music begins.
+Open Segue, then play an album or playlist. After the head start, music begins. The top right corner counts
+down what is left of the song and, once the next mix is planned, when it starts.
 
 Segue follows whichever app plays into the cable, so there is nothing to choose:
 - **Apple Music, Spotify and the YouTube Music desktop app** each have their own output device.
@@ -82,13 +83,17 @@ tempo before the new song comes in. The styles are:
 |---|---|
 | Part swap | The new song takes over the drums, then the bass, then melody and voice. The old singer's last words echo away |
 | Filter sweep | The old song thins out from below into reverb while the new one opens up |
+| Bass swap | Both beats run side by side. In the middle the lows drop out for one beat and come back as the new song's |
+| Beat chop | The beat is cut back and forth between the songs, in shorter and shorter turns, until the new one keeps it |
 | Echo out | The old song stops dead on a bar line and rings out over the new one |
 | Loop build | The old song is caught in a loop that shortens and climbs in pitch, then the new one drops |
+| Riser | A filter and rising noise pull everything upwards, then the new beat drops |
+| Backspin | The old record is spun back, and the new beat lands on the bar line |
 
 Songs that cannot share a beat, mostly because one of them has no steady one, change on the bar line
 with an effect across the join: **Echo out** (timed to the new song), **Loop build** (its tempo leads into the new song), **Reverb wash** (the old song
-dissolves into a long reverb and the new one rises out of it), or **Tape stop** (the old song slows
-down like a record being switched off).
+dissolves into a long reverb and the new one rises out of it), **Riser**, **Backspin**, or **Tape stop**
+(the old song slows down like a record being switched off).
 
 Two more work inside the others. **Key shift** moves the old song by one or two semitones when that
 makes the chords fit, and **Tempo ride** allows the larger tempo differences.
@@ -96,7 +101,9 @@ makes the chords fit, and **Tempo ride** allows the larger tempo differences.
 Where the old song has no beat that could play on, the **new beat comes first**: the drums of the new
 song start under the last bars of the old one, and the new song itself follows on that beat.
 
-Segue picks the style that suits the two songs, whatever was played before. A plain crossfade
+Segue picks the style that suits the two songs, whatever was played before. It goes by how alike their
+beats are, how well their chords fit, how far apart the tempos are, and how the new song begins: with a
+voice, a melody or its full beat, quietly or with force. A plain crossfade
 is left only for when the head start is too short for anything else, or the effects are off.
 Consecutive songs that run together on one album are left exactly as recorded, and so are
 interludes shorter than 20 seconds.
@@ -123,6 +130,12 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a0.20**: a countdown shows how much of the song is left and when the next mix starts.
+- **a0.19**: four more transition styles, *Bass swap*, *Beat chop*, *Riser* and *Backspin*, and much more
+  variety. Part swaps used to make up about four out of five changes and are now about one in four, for
+  songs that open with a melody or a voice. *Echo out* and *Loop build* are used in long transitions too, and
+  bring in the new beat where the new song has it. A filter sweep no longer takes the old bass away
+  before the new song has drums or bass of its own.
 - **a0.18**: *Listen first* records a playlist and then mixes it with every song known. A bass line that
   joins a quiet verse is no longer taken for the drop of a new song.
 - **a0.17**: drop to drop works with more songs: build-ups with triplets or without drums no longer hide

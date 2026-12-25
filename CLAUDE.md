@@ -2,8 +2,8 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.18 (alpha 18)**, built on
-2026-12-25, which is also the latest release on GitHub. `README.md` describes what it does for the listener.
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.20 (alpha 20)**, built on
+2026-12-25. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
 Music or a way to hear the result. a0.5 was built and tested on Windows 11 with an NVIDIA card.
@@ -22,7 +22,9 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
 
 1. **How do the styles sound?** They were checked by measurement only: beats, levels, peaks, seams.
    Listen to each style (its name is shown under the next song's title) and note what sounds bad.
-2. **Drop to drop with a0.18**: that a new song's drop must be as strong as the old one's was measured on
+2. **The four styles of a0.19** (`_swap`, `_chop`, `_riser`, `_spin`) and the new choice of style. A listener
+   liked the first of each, and the new echo out. They have been heard once each, so keep listening.
+3. **Drop to drop since a0.18**: that a new song's drop must be as strong as the old one's was measured on
    recorded songs only. Listen for a next song that enters on its verse instead of its drop.
 
 Reviewed live: a0.18 played 24 changes in a row with EDM mode off (19 part swaps, 3 filter sweeps, 2
@@ -48,7 +50,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 421 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 512 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -81,7 +83,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a0.18 dist/Segue-a0.18-Setup.exe dist/Segue-a0.18-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.18 (alpha 18)"
+    gh release create a0.20 dist/Segue-a0.20-Setup.exe dist/Segue-a0.20-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.20 (alpha 20)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -152,16 +154,27 @@ Ideas that explain most of the code:
   `Engine.edm` does it unasked, from the second drop of a song on. Each one costs the next song's intro,
   about 55 s of head start, so `DROP_LEAD` keeps songs from being cut for a drop that cannot be reached.
   Apple Music reports no genre and cannot jump inside a song (checked), so drops are found by ear only.
+- **Countdown** (`Engine._countdown`, `ends_in`): the player's own clock says where the captured song ends,
+  which the listener reaches one head start later. That is shown as "about", because the mix may hand over
+  earlier or later. Once the change is planned, the numbers come from the splice itself and are exact.
 - **A splice replaces a stretch of the timeline.** Outside it the listener hears the untouched
   capture, so the audio at both ends of a splice must match the original sample for sample. The
   tests check this for every style.
 - **Two paths in `mixer.py`.** `_overlap`: tempos within 8% (`MAX_STRETCH`), or 26% with tempo ride
-  (`MAX_RIDE`; 16% when songs are not split into parts), both songs on one beat grid, in styles
-  `_parts`, `_filter`, `_echo`, `_build`. `_change`: everything else, as `_hit` (echo, build, brake)
-  or `_wash`. `_fade` is the last resort.
-- **The choice of style is a set of hand-written scores**, fed by what the models hear. It depends on
-  the two songs only: the listener does not want earlier changes to matter, and likes long part swaps
-  and filter sweeps best. It is not a trained model. The log says what decided (`Splice.note`).
+  (`MAX_RIDE`; 16% when songs are not split into parts), both songs on one beat grid, in the styles of
+  `SUITS`. `_change`: everything else, as `_hit` (echo, build, riser, spin, brake) or `_wash`. `_fade` is
+  the last resort.
+- **Where the new beat hits** (`Desk.moment`): at the usual head start B enters over a loop of A's beat, so
+  styles differ in how that beat is handed over. `_echo`, `_build`, `_riser`, `_spin` and `_chop` do it at the
+  bar where B's drums come in, or at the start of a phrase near the middle if B has had them all along.
+- **The choice of style is a set of hand-written scores** (`SUITS`), fed by what the models hear
+  (`Desk.traits`: 0 to 1 each). It depends on the two songs only: the listener does not want earlier changes
+  to matter, but does want variety, as from a real DJ. Up to a0.18 part swaps had a fixed score of 1.0 and
+  won 82% of 96 real pairs. Now each style has a niche, and the start values in `SUITS` were fitted so that
+  the shares are 23, 18, 14, 12, 9, 8, 8 and 5%. After adding a trait or style, fit them again on real songs.
+  Songs that played after the fitting: part swaps in 27% of 48 pairs. It is not a trained model. The log says
+  what came close (`Splice.note`). In `_change`, loop builds count for more when head start is short: they
+  win the most back.
 - **Stems.** Demucs gives drums, bass and vocals; "other" is the remainder, so the parts always add
   up to the input. If there is no time, the same effects work on the whole mix.
 

@@ -56,6 +56,9 @@ class Recorder:
     def quiet_for(self):
         return 0
 
+    def ends_in(self, seconds):
+        pass
+
     def _whole(self, a, b):
         return a >= self.tl.tail and not any(a - SR < k < b + SR for k in self.breaks)
 

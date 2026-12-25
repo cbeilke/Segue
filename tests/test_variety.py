@@ -1,0 +1,166 @@
+"""Which style is chosen for which songs, and what the bass swap, chop, riser and backspin do."""
+import numpy as np
+import pytest
+
+from sim import song
+from segue import SR, mixer
+from segue import effects as fx
+from segue.effects import band
+from test_engine import Split, desk, transition  # noqa: F401 (desk is a fixture)
+
+
+def db(x):
+    return 10 * np.log10((np.asarray(x, float) ** 2).mean() + 1e-12)
+
+
+def mix(style, a_bpm=120, b_bpm=124, enter=4, **kw):
+    a = song(a_bpm, 40, chan=0, snare=0.3)
+    b = song(b_bpm, 60, chan=1, seed=5, drums=(enter, 999), snare=0.3)
+    return transition(a, b, budget=5, max_blend=40, listener=Split(), effects=(style, "ride"), **kw)
+
+
+def bars(d, x, lo, hi, per=1):
+    """Level of x in each piece of a bar between two bars of the overlap."""
+    edges = d.pre + d.at(np.arange(lo * per, hi * per + 1) / per).astype(int)
+    return np.array([db(x[p:q]) for p, q in zip(edges[:-1], edges[1:])])
+
+
+# --- the choice ----------------------------------------------------------------------------------
+
+def suits(**traits):
+    t = dict(dict(fit=0.5, clash=0, far=0.3, grow=0.4, hit=1, soft=0.3, alike=0.3, lift=0.3, busy=0.5,
+                  tune=0.5, sings=0.6, entry=0), **traits)
+    scores = {k: at + sum(w * t[name] for name, w in adds.items()) for k, (at, adds) in mixer.SUITS.items()}
+    return max(scores, key=scores.get)
+
+
+@pytest.mark.parametrize("style, traits", [
+    ("parts", dict(tune=1, sings=1, busy=0)),                         # melody and voice, no beat yet
+    ("filter", dict(fit=1, lift=0, sings=0)),                         # the chords go together
+    ("swap", dict(alike=1, busy=1, far=0)),                           # two beats of the same kind
+    ("chop", dict(alike=0, busy=1, sings=0, soft=0, tune=0)),         # two different ones
+    ("echo", dict(soft=1, fit=0, lift=0)),                            # the new song is much quieter
+    ("echo", dict(clash=1, fit=0)),
+    ("build", dict(grow=1, lift=0.8, tune=0, sings=0)),               # it gets bigger
+    ("riser", dict(lift=1, entry=1, sings=0.3, tune=0.3, busy=0.4)),  # its beat comes in with force
+    ("spin", dict(far=1, fit=0, soft=0, sings=0, tune=0))])           # little in common
+def test_each_style_has_songs_that_it_suits_best(style, traits):
+    assert suits(**traits) == style
+
+
+def test_no_style_takes_most_of_the_songs():
+    """Part swaps once made up four out of five changes."""
+    rng = np.random.default_rng(0)
+    names = ("fit", "far", "grow", "soft", "alike", "lift", "busy", "tune", "sings")
+    won = [suits(hit=float(rng.random() < 0.8), entry=float(rng.random() < 0.25),
+                 **dict(zip(names, rng.random(len(names))))) for _ in range(2000)]
+    share = {k: won.count(k) / len(won) for k in mixer.SUITS}
+    assert max(share.values()) < 0.4 and min(share.values()) > 0.01, share
+
+
+def test_traits_are_measured_from_the_songs(desk):  # noqa: F811
+    mix("parts", b_bpm=120, enter=0)
+    same = desk[0].traits(1.0)
+    mix("parts", b_bpm=140, enter=8)
+    late = desk[0].traits(140 / 120)
+    for t in (same, late):
+        assert all(0 <= v <= 1 for v in t.values()), t
+        assert {k for _, adds in mixer.SUITS.values() for k in adds} <= set(t)
+    assert same["busy"] > 0.9 > 0.8 > late["busy"] and same["alike"] > 0.6
+    assert (same["entry"], late["entry"]) == (0, 1) and same["far"] == 0 < 0.5 < late["far"]
+
+
+@pytest.mark.parametrize("enter", [4, 6, 8])
+def test_the_new_beat_hits_where_it_comes_in(enter, desk):  # noqa: F811
+    mix("riser", enter=enter)
+    assert desk[0].moment() == enter and desk[0].until == enter
+
+
+# --- the four styles -----------------------------------------------------------------------------
+
+def test_bass_swap_plays_both_beats_but_never_two_basses(desk):  # noqa: F811
+    _, s = mix("swap", enter=0)
+    d, n = desk[0], desk[0].n
+    hats, lows = band(s.audio, 5000, 20000), band(s.audio, 30, 100)
+    old, new = (bars(d, hats[:, k:k + 1], 0, n) for k in (0, 1))
+    mid = slice(n // 4, int(0.7 * n))
+    assert min(old[mid]) > -60 and min(new[mid]) > -60 and abs(np.median(old[mid] - new[mid])) < 8
+    old, new = (bars(d, lows[:, k:k + 1], 0, n) for k in (0, 1))
+    at = int(np.argmax(new > old))
+    assert n // 4 < at < n and (old[1:at - 1] > new[1:at - 1] + 10).all() and \
+        (new[at + 1:-1] > old[at + 1:-1] + 10).all(), (old.round(), new.round())
+    beat = bars(d, lows, at - 1, at + 1, d.m)
+    assert beat[d.m - 1] < beat[:d.m - 1].mean() - 6 < beat[d.m] - 6  # a breath before the new bass
+
+
+def test_chop_cuts_between_the_beats_in_shorter_and_shorter_turns(desk):  # noqa: F811
+    _, s = mix("chop", enter=0)
+    d = desk[0]
+    span = 8 if d.n >= 16 else 4
+    hats = band(s.audio, 5000, 20000)
+    old, new = (bars(d, hats[:, k:k + 1], d.until - span, d.until, d.m) for k in (0, 1))
+    mine = new > old
+    assert (np.abs(new - old) > 12).all(), (old.round(), new.round())  # one beat at a time
+    cuts = np.flatnonzero(np.diff(mine.astype(int)))
+    turns = np.diff(np.concatenate([[-1], cuts, [len(mine) - 1]]))
+    assert mine[0] and not mine[-1] and len(turns) >= 6 and turns[-1] == 1
+    assert list(turns) == sorted(turns, reverse=True), turns
+    after = d.pre + int(d.at(d.until)) + SR // 10
+    assert db(hats[after:after + 2 * SR, :1]) < db(hats[after:after + 2 * SR, 1:]) - 20
+
+
+def test_riser_climbs_and_leaves_the_bar_line_to_the_new_beat(desk):  # noqa: F811
+    _, s = mix("riser", enter=8)
+    d = desk[0]
+    hit = d.pre + int(d.at(d.until))
+    lows, both = band(s.audio, 30, 100), s.audio.sum(1, keepdims=True)
+    assert db(lows[hit - SR:hit - SR // 4]) < db(lows[hit:hit + SR]) - 10         # the bass is back at once
+    noise = [db(band(both, 9000, 15000)[hit - k * SR:hit - (k - 1) * SR]) for k in (6, 1)]
+    assert noise[1] > noise[0] + 3
+    level = [db(s.audio[i:i + SR // 2]) for i in range(hit - 6 * SR, hit - SR // 2, SR // 2)]
+    assert min(level) > max(level) - 7                                            # and nothing thins out
+    late = s.audio[hit + 4 * SR:hit + 6 * SR]
+    assert db(late[:, :1]) < db(late[:, 1:]) - 15                                 # the old song is gone
+
+
+def test_backspin_ends_on_the_bar_line(desk):  # noqa: F811
+    _, s = mix("spin", enter=8)
+    d = desk[0]
+    hit = d.pre + int(d.at(d.until))
+    hats = band(s.audio, 5000, 20000)
+    assert db(hats[hit - 3 * SR:hit - 2 * SR, 1:]) < db(hats[hit:hit + SR, 1:]) - 20  # its beat waited
+    assert db(s.audio[hit - SR:hit - SR // 2, :1]) > db(s.audio[hit - 3 * SR:hit - 2 * SR, :1]) - 10
+    assert db(s.audio[hit + 2 * SR:hit + 4 * SR, :1]) < db(s.audio[hit + 2 * SR:hit + 4 * SR, 1:]) - 15
+
+
+@pytest.mark.parametrize("style", ["riser", "spin"])
+@pytest.mark.parametrize("listener", [Split(), None], ids=["parts", "whole"])
+def test_without_a_shared_beat(style, listener):
+    a, b = song(120, 30, chan=0), song(150, 40, chan=1, seed=5)
+    kw = dict(listener=listener) if listener else {}
+    tl, s = transition(a, b, budget=6, effects=(style,), **kw)
+    assert s.kind == style and s.detail.startswith(mixer.EFFECTS[style]) and s.drain <= 6 * SR
+    assert np.abs(s.audio).max() <= 1 and np.isfinite(s.audio).all()
+    assert np.array_equal(s.audio[-2000:], tl.get(s.src_in - 2000, s.src_in))
+    k = SR // 100
+    assert np.abs(s.audio[:k] - tl.get(s.src_out, s.src_out + k)).max() < 0.02
+    assert db(s.audio[s.b_at + 3 * SR:, :1]) < db(s.audio[s.b_at + 3 * SR:, 1:]) - 15
+
+
+# --- their sounds --------------------------------------------------------------------------------
+
+def test_backspin_runs_backwards_and_out():
+    n = SR
+    t = np.arange(3 * SR) / SR
+    x = np.repeat(np.sin(2 * np.pi * np.cumsum(200 + 200 * t) / SR)[:, None], 2, 1).astype(np.float32)
+    y = fx.backspin(x, n)
+    tones = [np.abs(np.fft.rfft(y[i:i + n // 8, 0] * np.hanning(n // 8))).argmax() * 8 for i in
+             (n // 6, n // 2, 3 * n // 4)]
+    assert len(y) == n and tones[0] > 1.8 * 700 and tones[0] > tones[1] > tones[2]  # fast, then slower
+    assert np.abs(y[-20:]).max() < 0.02 and np.abs(y[:20]).max() < 0.2
+
+
+def test_impact_starts_loud_and_dies_away():
+    y = fx.impact(2 * SR)
+    lv = [db(y[i:i + SR // 4]) for i in range(0, 2 * SR, SR // 4)]
+    assert -4 < lv[0] < 2 and all(q < p for p, q in zip(lv, lv[1:])) and np.abs(y[-20:]).max() < 0.01
