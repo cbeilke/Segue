@@ -30,11 +30,12 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
    first telephone 6 of 10: the new song started loud and was there within one bar. Since a0.25 it climbs from
    15 dB below its level over up to 8 bars (`held(build=…)`), and its beat waits for that. The change has been
    measured, not heard. The rest have not been judged by ear yet.
-   *From the mix into live music* (a0.25) and `WAITS` (a0.26) have run with a simulated player only.
    They were tested on synthetic songs and measured on real ones for levels only. Expect some to need work
    or to go.
 4. **Drop to drop since a0.18**: that a new song's drop must be as strong as the old one's was measured on
    recorded songs only. Listen for a next song that enters on its verse instead of its drop.
+5. **From the mix into live music** (a0.25) and the wait after an interruption (`WAITS`, a0.26) have run with a
+   simulated player only. The log says whether the real one started again.
 
 Reviewed live: a0.18 played 24 changes in a row with EDM mode off (19 part swaps, 3 filter sweeps, 2
 effects). The head start went from 240 s to about 80 s in the first hour and then held at 70 to 80 s.
