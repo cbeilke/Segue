@@ -135,6 +135,28 @@ def test_telephone_narrows_the_old_song(desk):  # noqa: F811
     assert db(x[d.pre + int(d.at(u)) + SR // 4:][:SR]) < -50
 
 
+@pytest.mark.parametrize("clash", [False, True])
+@pytest.mark.parametrize("enter", [0, 4])
+def test_telephone_lets_a_loud_song_climb_in(clash, enter, desk, monkeypatch):  # noqa: F811
+    """"Came in a bit loud, but that is kind of how it starts": there was one bar between nothing and all of it."""
+    real = mixer.Desk.__init__
+    monkeypatch.setattr(mixer.Desk, "__init__", lambda self, p, gb, lay, c=False: real(self, p, gb, lay, clash))
+    a = song(120, 40, chan=0, snare=0.3)
+    b = song(124, 60, chan=1, seed=5, drums=(enter, 999), snare=0.3)
+    _, s = transition(a, b, budget=40, max_blend=40, listener=Split(), effects=("phone", "ride"))
+    d = desk[0]
+    assert s.kind == "phone" and d.clash == clash
+    u, first = d.until, int(np.ceil(d.enters()))
+    assert u - first >= 5                                           # there is time to climb
+    new = bars(d, s.audio[:, 1:], 0, d.n)[first:u]
+    plain = bars(d, sum(d.b[k] for k in ("other", "bass"))[:, 1:], 0, d.n)[first:u]
+    under = new - plain                                             # how far below its own level it is
+    assert under[0] < -9 and under[-1] > -8, under.round()
+    assert (np.diff(under[:min(8, len(under))]) > -2.5).all(), under.round()
+    hit = d.pre + int(d.at(u))
+    assert db(s.audio[hit:hit + SR, 1:]) > db(s.audio[hit - SR:hit, 1:])  # and the beat still lands
+
+
 def test_scratch_brings_the_new_beat_in_by_hand(desk):  # noqa: F811
     _, s = mix("scratch")
     d, u = desk[0], desk[0].until

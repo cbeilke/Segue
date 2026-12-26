@@ -1,4 +1,4 @@
-# Segue a0.23 (alpha 23)
+# Segue a0.26 (alpha 26)
 
 DJ-style transitions for Apple Music, YouTube Music, Spotify and other music apps on Windows. Segue
 sits between the music app and your speakers. It listens a minute or more ahead of you, works out where
@@ -10,7 +10,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a0.23-Setup.exe** from
+1. Download **Segue-a0.26-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -31,7 +31,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
   *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.23-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.26-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -65,8 +65,11 @@ Segue follows whichever app plays into the cable, so there is nothing to choose:
 - **Listen first** records your playlist in silence, for as long as you like, and then plays a mix of it.
   Because Segue knows every song by then, no drop comes too late, and it picks the drops that go together
   best. The mix starts when the playlist ends or when you press *Play the mix*. With EDM mode off, the
-  songs are played whole. An hour takes about 0.7 GB of memory. Nothing is written to disk, and closing
-  Segue forgets it.
+  songs are played whole, except where two of them clearly suit a drop to drop mix: strong drops in both,
+  chords that fit, tempos within 10%, and most of both songs still to be heard. An hour takes about 0.7 GB
+  of memory. Nothing is written to disk, and closing Segue forgets it.
+  Shortly before the mix ends, Segue starts your music app again and listens ahead, so that the last song
+  is mixed into whatever plays next. A song that was cut off by *Play the mix* goes on where it stopped.
 
 A drop to drop mix leaves out the next song's intro, and that uses up about a minute of head start.
 With 90 seconds there is enough for one. The ordinary changes after it win it back over about seven
@@ -140,6 +143,17 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a0.26**: when the music stops while Segue is still getting ahead, such as when you pick another song, Segue
+  waits 20 seconds for it to go on and keeps filling the head start. Before, it played the few seconds it had
+  at once, and the songs after that could not be mixed until you paused.
+- **a0.25**: a *Listen first* mix goes on into live music without a gap. Segue starts the music app again one
+  head start before the mix ends and mixes the last song into what plays next. Before, it went silent.
+  The log now says why a recording or a mix ended, and reports dropouts and sound devices that stop working.
+  With *Telephone*, a new song that starts loud climbs in over several bars instead of being there at once.
+- **a0.24**: *Listen first* throws in a drop to drop mix by itself where two songs clearly suit it, with EDM
+  mode off too. All other songs are still played whole. *Backspin* is no longer used where only the beat of the
+  old song is left under the new one: the rewind was heard as a noise on top of it.
+  *Flanger* is chosen less often in *Listen first*, where it had become the usual style for songs alike.
 - **a0.23**: when the chords of two songs clash, the new song is heard almost from its start. Before, *Echo out*,
   *Loop build* and seven other styles could keep it silent for up to 30 seconds and then burst in.
 - **a0.22**: ten more transition styles, which makes twenty: *Low-pass dive*, *Flanger*, *Gate*,

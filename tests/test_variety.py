@@ -45,7 +45,7 @@ def suits(**traits):
     ("riser", dict(lift=1, entry=1, sings=0.3, tune=0.3, busy=0.4)),  # its beat comes in with force
     ("spin", dict(far=1, fit=0, soft=0, sings=0, tune=0, busy=0.2, lift=0)),   # little in common
     ("dive", dict(tune=1, fit=0.8, busy=0, soft=0.6, hit=0, sings=0.2, alike=0)),   # a melody, and no beat to wait for
-    ("jet", dict(alike=1, busy=1, hit=0, fit=0.6, sings=0, tune=0.2)),         # two beats alike, nothing to build up to
+    ("jet", dict(hit=0, alike=1, tune=1, busy=0.6, sings=0.3)),       # a melody over like beats, and no moment to use
     ("gate", dict(lift=1, entry=1, sings=0, alike=0, busy=0.3, tune=0.2, grow=0)),  # the new beat arrives with force
     ("half", dict(far=1, grow=1, soft=0, fit=0.6, alike=0.5, lift=0.2, sings=0.3)),  # far apart in tempo
     ("breakdown", dict(tune=1, lift=0.8, sings=1, busy=0, grow=0.2, fit=0.3)),  # melodies that can stand alone
@@ -65,6 +65,9 @@ def test_no_style_takes_most_of_the_songs():
     share = {k: won.count(k) / len(won) for k in mixer.SUITS}
     assert len(won) > 150 and max(share.values()) < 0.25 and min(share.values()) >= 0.02, share
     assert share["parts"] > 0.1 and share["filter"] > 0.08          # the two that the listener rated highest
+    # nor where the new beat has no moment to hit; four of the first ten mixes of a playlist were flangers
+    calm = [suits(**dict(zip(real["traits"], row), hit=0, entry=0)) for row in real["pairs"]]
+    assert max(calm.count(k) for k in mixer.SUITS) < 0.3 * len(calm) and calm.count("jet") and calm.count("swap")
     rng = np.random.default_rng(0)  # and whatever the songs are like, none wins most of the time
     names = ("fit", "far", "grow", "soft", "alike", "lift", "busy", "tune", "sings")
     won = [suits(hit=float(rng.random() < 0.8), entry=float(rng.random() < 0.25),
@@ -164,6 +167,20 @@ def test_backspin_ends_on_the_bar_line(desk):  # noqa: F811
     assert db(hats[hit - 3 * SR:hit - 2 * SR, 1:]) < db(hats[hit:hit + SR, 1:]) - 20  # its beat waited
     assert db(s.audio[hit - SR:hit - SR // 2, :1]) > db(s.audio[hit - 3 * SR:hit - 2 * SR, :1]) - 10
     assert db(s.audio[hit + 2 * SR:hit + 4 * SR, :1]) < db(s.audio[hit + 2 * SR:hit + 4 * SR, 1:]) - 15
+
+
+def test_only_a_record_that_still_plays_is_spun_back(layout, monkeypatch):
+    """Heard live: "close to perfect", then a rewind of the drums that were left under the new song."""
+    monkeypatch.setitem(mixer.SUITS, "spin", (9, {}))           # it would win every time
+    every = tuple(k for k in mixer.EFFECTS if k not in ("key", "ride"))
+    s = clashing(every)
+    _, lay = layout[0]
+    assert lay.bed and "other" not in lay.parts and s.kind != "spin"
+    assert clashing(("spin",)).kind == "spin"                   # unless nothing else may be used
+    a, b = song(135, 60, chan=0, snare=0.3), song(140, 80, chan=1, seed=5, snare=0.3)
+    monkeypatch.setattr(mixer, "_bed", lambda p: None)
+    s = transition(a, b, budget=60, max_blend=40, listener=Split(), effects=every + ("ride",))[1]
+    assert not layout[0][1].bed and s.kind == "spin"            # the old song itself
 
 
 @pytest.mark.parametrize("style", ["riser", "spin"])

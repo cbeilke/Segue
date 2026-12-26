@@ -84,9 +84,16 @@ class Follower:
         self.before = None       # (seconds that were left when the clock jumped, when)
         self.page_at = None      # since when a browser shows only the name of the page
         self.count, self.gap, self.began = 0, True, None  # for apps that report nothing
+        self.joining = False     # a recorded mix is about to end, and the next song is not known yet
 
     def expect(self, playing, now):
         self.playing, self.pause_seen, self.expect_until = playing, None, now + 2.0
+
+    def join(self):
+        """What plays from now on follows a recorded mix. The song is reported again, once it plays."""
+        self.left_at = self.clock = self.before = self.page_at = self.pause_seen = None
+        self.song, self.joining = None, True
+        self.gap, self.began = True, None
 
     def switch(self):
         """Another app is followed from now on. What was known about the time left is of no use."""
@@ -118,6 +125,7 @@ class Follower:
         self.gap = self.gap or quiet >= GAP
         if self.playing and quiet >= 3:
             self.playing = False
+            log.info("the music app is gone")
             self.e.finish()
 
     def by_ear(self, now, program, loud):
@@ -132,8 +140,8 @@ class Follower:
             self.e.finish()
         if quiet >= GAP:
             self.gap = True
-        elif self.gap and self.playing and quiet < 0.5:
-            self.gap = False
+        elif self.gap and self.playing and quiet < 0.5 and (loud or not self.joining):
+            self.gap = self.joining = False
             if self.began is None or now - self.began >= SHORTEST:
                 self.count, self.began = self.count + 1, now
                 self.song = f"Song {self.count}", program
@@ -150,7 +158,7 @@ class Follower:
                 title = ""  # the real title is about to follow
         else:
             self.page_at = None
-        if self.song and status != PLAYING:
+        if (self.song or self.joining) and status != PLAYING:
             title = ""  # browsers show another, paused tab for a moment while the next song loads
         if title and (title, artist) != self.song:
             skipped = finished = False  # neither when the time left is not known
@@ -159,7 +167,9 @@ class Follower:
                 skipped = left > 8
                 finished = not skipped
             self.song, self.left_at, self.before, self.clock = (title, artist), None, None, None
-            self.e.track(title, artist, album, skipped=skipped, finished=finished)
+            more = dict(left=end - position if end > 0 else None) if self.joining else {}
+            self.joining = False
+            self.e.track(title, artist, album, skipped=skipped, finished=finished, **more)
         elif end > 0 and status == PLAYING:
             self._watch_clock(now, position, end)
 
@@ -168,6 +178,8 @@ class Follower:
         if status == PLAYING:
             self.pause_seen = None
             if self.playing is not True:
+                if self.playing is False:
+                    log.info("the music plays again")
                 self.playing = True
                 self.e.resume()
         elif self.playing:
@@ -180,8 +192,10 @@ class Follower:
             elif now - self.pause_seen >= (5 if over else 0.5):
                 self.playing = False
                 if status == PAUSED and (self.e.asked_at or self.e.quiet_for() < 1.6):
+                    log.info("the music was paused")
                     self.e.pause()   # paused mid-song: stop straight away, keep what is stored
                 else:
+                    log.info("the music has stopped")
                     self.e.finish()  # the queue ran out: let the stored audio play to the end
 
 
@@ -302,14 +316,22 @@ class MediaSession(threading.Thread):
         if s is not None and self.loop.is_running():
             async def go():
                 try:
-                    await getattr(s, name)()
+                    if await getattr(s, name)() is False:
+                        log.info("the music app did not follow %s", name)
                 except Exception as e:
                     log.warning("%s failed: %s", name, e)
             asyncio.run_coroutine_threadsafe(go(), self.loop)
+        else:
+            log.info("no music app to ask for %s", name)
 
     def play(self):
         self.f.expect(True, time.monotonic())
         self._command("try_play_async")
+
+    def listen(self):
+        """Go on, so that live music follows a recorded mix."""
+        self.f.join()
+        self.play()
 
     def pause(self):
         self._command("try_pause_async")

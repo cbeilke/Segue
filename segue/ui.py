@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import ttk
 import webbrowser
 
-from . import __version__, devices, update
+from . import SR, __version__, devices, update
 from .analysis import Listener
 from .engine import Engine
 from .mixer import EFFECTS
@@ -127,7 +127,7 @@ class App:
         row.pack(anchor="w", pady=(8, 0))
         self.first = ttk.Button(row, text="Listen first", command=self.listen_first)
         self.first.pack(side="left")
-        self.cancel = ttk.Button(row, text="Cancel", command=self.start)
+        self.cancel = ttk.Button(row, text="Cancel", command=self.cancel_recording)
         self.about = ttk.Label(row, style="Dim.TLabel", wraplength=300, justify="left")
         self.about.pack(side="left", padx=10)
         self._show_edm()
@@ -167,6 +167,7 @@ class App:
             self.engine = Engine(self.listener, self.cfg.lead, self.cfg.max_blend,
                                  on_need_next=lambda: self.media.next(),
                                  on_filled=lambda: self.media.pause(),
+                                 on_live=lambda: self.media.listen(),
                                  effects=tuple(k for k in EFFECTS if k not in self.cfg.off),
                                  edm=self.cfg.edm, whole=whole)
             self.media = self.media_factory(Follower(self.engine))
@@ -220,7 +221,12 @@ class App:
         elif self.engine.state == "recording":
             self.engine.play_mix()
         elif self.engine.state != "planning":
+            log.info("mix ended by the listener, %.0f s before its end", self.engine.lead / SR)
             self.start()
+
+    def cancel_recording(self):
+        log.info("recording cancelled after %.0f s", self.engine.tl.head / SR)
+        self.start()
 
     def drop_mix(self):
         if self.io:
@@ -238,19 +244,21 @@ class App:
         self.edm.configure(text="EDM mode: on" if self.cfg.edm else "EDM mode: off",
                            style="Accent.TButton" if self.cfg.edm else "TButton")
 
-    def close(self):
+    def close(self, why="by the listener"):
+        log.info("Segue closed %s", why)
         self.stop()
         self.root.destroy()
 
     # -- display --------------------------------------------------------------------------------
     def _refresh(self):
         if self.updater.state == "ready" and self.updater.install():
-            self.close()  # the Patch is waiting for this
+            self.close("for an update")  # the Patch is waiting for this
             return
         if self.ready.is_set():
             self.ready.clear()
             self.start()
         if self.io and self.engine.over:  # the recorded mix has been heard: back to mixing live
+            log.info("the mix is over")
             self.start()
         self._show()
         self.root.after(150, self._refresh)
@@ -296,6 +304,9 @@ class App:
             self.title["text"] = f"Music starts in {left:.0f} s"
             self.artist["text"] = f"Listening ahead to {s.now.title}" if s.now else \
                 "Listening ahead"
+            if s.rest:
+                self.title["text"] = "The music has stopped"
+                self.artist["text"] = f"Waiting for it to go on. What is stored plays in {s.rest:.0f} s"
         elif s.now:
             self.left["text"] = countdown(s)
             self.title["text"] = s.now.title

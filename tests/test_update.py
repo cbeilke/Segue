@@ -123,11 +123,11 @@ def test_app_closes_for_the_patch_only_when_it_started():
         a.io = None
         a.updater = SimpleNamespace(state="ready", install=lambda: starts)
         a.ready = SimpleNamespace(is_set=lambda: False)
-        a.close = lambda: seen.append("closed")
+        a.close = lambda why: seen.append("closed " + why)
         a._show = lambda: seen.append("shown")
         a.root = SimpleNamespace(after=lambda *k: seen.append("again"))
         a._refresh()
-        assert seen == (["closed"] if starts else ["shown", "again"])
+        assert seen == (["closed for an update"] if starts else ["shown", "again"])
 
 
 def test_fetch_without_a_checksum_and_with_a_wrong_one(tmp_path):

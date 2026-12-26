@@ -39,7 +39,8 @@ EFFECTS = {              # what can be switched off in Settings
 # build 8, parts 7, gate 7, scratch 5, jet 4, spin 4, dive 4, breakdown 3, phone 3, half 2, echo 2. On 89 pairs
 # from a bass music station: parts 25 %, filter 11, echo 10, breakdown 10, dive 8, phone 6, scratch 6, half 6,
 # riser 4, jet 4, build 3, spin 3, chop 2, swap 1. tests/real_traits.json holds what was measured on both
-# (numbers only, nothing of the songs).
+# (numbers only, nothing of the songs). Where B's beat has no moment to hit (`hit` 0, in 4 of 10 overlaps of
+# Listen first), flangers used to win 65 % and 42 % of the two groups; since a0.24 it is 22 and 25 %.
 SUITS = {
     "parts": (0.55, dict(tune=0.25, sings=0.2, busy=-0.15, fit=0.1)),          # a melody over the old beat
     "filter": (0.68, dict(fit=0.45, lift=-0.2, entry=-0.1, soft=0.1)),         # chords that go together
@@ -50,13 +51,14 @@ SUITS = {
     "riser": (0.37, dict(lift=0.35, entry=0.2, grow=0.1, hit=0.3)),            # its beat comes in with force
     "spin": (0.63, dict(far=0.35, fit=-0.25, alike=-0.1, soft=-0.2, hit=0.3)),  # they have little in common
     "dive": (0.64, dict(tune=0.25, fit=0.2, busy=-0.2, soft=0.1, hit=-0.1)),   # a melody to sink away under
-    "jet": (0.80, dict(alike=0.25, busy=0.2, fit=0.1, hit=-0.2, clash=-0.3)),  # no moment to work towards
+    "jet": (0.63, dict(alike=0.2, tune=0.2, busy=0.1, fit=0.1, hit=-0.1, clash=-0.3)),  # no moment to work towards
     "gate": (0.58, dict(lift=0.25, entry=0.2, sings=-0.15, alike=-0.1, hit=0.3)),
     "half": (0.41, dict(far=0.35, grow=0.15, soft=-0.2, hit=0.3)),              # hides a change of tempo
     "breakdown": (0.26, dict(tune=0.25, lift=0.25, entry=0.15, sings=0.1, busy=-0.2, hit=0.3)),  # melodies fill the gap
     "phone": (0.57, dict(entry=0.25, lift=0.15, clash=0.1, fit=-0.15, sings=-0.2, hit=0.3)),
     "scratch": (0.55, dict(busy=0.3, entry=0.2, alike=-0.15, fit=-0.1, sings=-0.15, hit=0.3))}
 # These keep the new song back until its beat hits, unless its chords can be heard under the old song.
+LOW_START = 15     # decibels below its own level at which a new song starts to climb in
 WAITING = ("echo", "build", "riser", "spin", "gate", "half", "breakdown", "phone", "scratch")
 OLD_BEAT = ("swap", "chop", "build", "riser", "spin", "gate", "half", "breakdown", "phone", "scratch")
 # The same for the two that cover a change between songs without a shared beat. Neither is the favorite:
@@ -700,14 +702,14 @@ class Desk:
                 return bar
         return None
 
-    def moment(self):
+    def moment(self, least=0):
         """The bar at which B's beat hits, for the styles that make something of it: where its drums
-        come in, or halfway where it has had them all along. None if there is no such bar."""
+        come in, or halfway where it has had them all along. None if there is no such bar, from `least` on."""
         if not self.ai:
             return self.n - max(1, self.n // 4)
         lv = self.loud[id(self.b)]
         there = lv["drums"] > max(-50, lv["mix"].max() - 24, lv["drums"].max() - 8)
-        first = max(self.own, 2 if self.n <= 8 else 4) if self.bed else self.n - max(1, self.n // 4)
+        first = max(self.own, least, 2 if self.n <= 8 else 4) if self.bed else self.n - max(1, self.n // 4)
         # B has to carry the music by itself from there on, about as loudly as A's beat did
         old = self.loud[id(self.a)]["mix"]
         there &= np.array([lv["mix"][k:k + 4].mean() > np.median(old[max(0, k - 4):max(1, k)]) - 7
@@ -765,8 +767,13 @@ class Desk:
         a, b = pattern(self.a["drums"]), pattern(self.b["drums"])
         return float(np.corrcoef(a, b)[0, 1]) if min(a.std(), b.std()) > 1e-6 else 0.0
 
-    def held(self, hit, level=1.0):
-        """B without its beat up to bar `hit`, and all of it from there on."""
+    def enters(self):
+        """The bar from which `held` lets B in."""
+        return self.mid - 1 if self.clash and self.bed else min(2, self.n / 4) if self.shift else 0
+
+    def held(self, hit, level=1.0, build=0):
+        """B without its beat up to bar `hit`, and all of it from there on. build: bars over which it
+        climbs to its own level, rather than being there at once."""
         start, b = min(2, self.n / 4) if self.shift else 0, self.b
         drop = self.curve((hit - 0.01, 0), (hit, 1))
         if self.clash:
@@ -774,9 +781,14 @@ class Desk:
         else:
             into = self.curve((start, 0), (max(self.own if self.bed else self.n / 2, start + 1), level))
         bass = into if self.clash and self.bed else drop
-        y = b["other"] * np.maximum(into, drop) + b["bass"] * np.maximum(bass, drop)
+        fader = 1.0
+        if build and hit > self.enters():
+            bars = [self.enters(), min(hit, self.enters() + build)]
+            fader = 10 ** (np.interp(np.arange(self.total), self.at(bars), [-LOW_START, 0]) / 20)
+            fader = np.maximum(fader[:, None].astype(np.float32), drop)
+        y = (b["other"] * np.maximum(into, drop) + b["bass"] * np.maximum(bass, drop)) * fader
         if self.ai:
-            y = y + b["vocals"] * self.singers(hit)[1] + b["drums"] * drop
+            y = y + b["vocals"] * self.singers(hit)[1] * fader + b["drums"] * drop
         return y
 
     def bass_line(self, early):
@@ -1075,6 +1087,10 @@ def _lay_over(p, gb, ratio, least):
     scores["echo"] += 0.15 * (d.plays(d.a, "vocals", max(0, n - max(1, n // 4) - 1)) is not None)
     if waits:
         scores = {k: v for k, v in scores.items() if k not in WAITING}
+    if lay.bed and "other" not in lay.parts and any(p.on(k) for k in scores if k != "spin"):
+        # Only the old beat is left, under a new song that is heard already. Spun back, it is no record
+        # that stops but a noise on top of that song.
+        scores.pop("spin", None)
     for k in OLD_BEAT:
         if n < 4:  # too short for them
             scores.pop(k, None)
@@ -1472,8 +1488,11 @@ def _breakdown(d):
 
 
 def _phone(d):
-    """The old song shrinks to the sound of a small radio, and the new beat opens everything up again."""
-    hit = d.until = d.moment() or d.n
+    """The old song shrinks to the sound of a small radio, and the new beat opens everything up again. The
+    new song climbs in little by little: one that starts loud would jump out of the small sound."""
+    build = 8
+    least = d.enters() + 6 if d.bed and d.n >= d.enters() + 10 else 0  # room for that before the beat hits
+    hit = d.until = least and d.moment(least) or d.moment() or d.n
     r = _last(d, hit, 4, 16.0)
     s, lo, hi = hit - r, int(d.at(hit - r)), int(d.at(hit))
     ya = _old(d, hit)
@@ -1482,7 +1501,7 @@ def _phone(d):
                  ((s, 20000), (s + r / 2, 3600), (hit, 3000)), "low")
     ya[lo:hi] = _filled(ya[lo:hi], 0.6 * loud, 4)  # so narrow, it would nearly be gone
     ya = ya * d.curve((hit - 0.01, 1), (hit, 0))
-    return d.finish(ya, d.held(hit, 1 if d.ai else 0.7))
+    return d.finish(ya, d.held(hit, 1 if d.ai else 0.7, build))
 
 
 def _scratch(d):

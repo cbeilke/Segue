@@ -9,7 +9,7 @@ from segue.analysis import dsp_beats
 from segue.drops import find_drops, listen_for_drops, mix_drops
 from segue.timeline import Timeline
 from sim import Sim, ambient, edm, song
-from test_engine import Drums
+from test_engine import L, Drums
 
 
 @pytest.mark.parametrize("bpm", [100, 124, 128, 150])
@@ -76,6 +76,15 @@ def test_new_drop_lands_where_the_old_one_was_due(bpm_a, bpm_b, root):
     assert np.array_equal(s.audio[-2000:], tl.get(s.src_in - 2000, s.src_in))
     # A's build-up is not repeated: it takes as long as it did, give or take the change of tempo
     assert abs(n - (at[1] - s.src_out)) < 0.12 * n
+
+
+@pytest.mark.parametrize("listener", [Drums(), L], ids=["parts", "whole"])
+def test_clashing_chords_are_refused_when_it_has_to_fit(listener):
+    tl, at = pair(128, 126, 51)
+    assert mix_drops(tl, listener, *at, 10 * SR, sure=True) == "the chords do not fit"
+    assert not isinstance(mix_drops(tl, listener, *at, 10 * SR), str)
+    tl, at = pair(128, 126)
+    assert not isinstance(mix_drops(tl, listener, *at, 10 * SR, sure=True), str)
 
 
 def test_drops_far_apart_in_tempo_are_refused():

@@ -15,6 +15,7 @@ EARLIEST = 32            # beats of a song before its first drop; sooner, it is 
 MAX_TEMPO = 1.16         # tempo difference that a build-up can absorb
 BUILD, LAYER = (32, 16, 8), 16  # beats before and after the drop in which both songs play
 TOGETHER = 0.35          # harmony() above which both drops may sound at once
+SURE_FIT = 0.5           # and that of the mixed passage where the mix is only wanted if it clearly fits
 
 
 def _db(e):
@@ -130,12 +131,13 @@ def _beats_near(tl, listener, start, drop, end):
 
 
 def mix_drops(tl, listener, a_start, a_drop, a_end, b_start, b_drop, earliest, key=True,
-              time_left=lambda s0: 1e9):
+              time_left=lambda s0: 1e9, sure=False):
     """A's build-up runs into B's drop. All positions are samples of the timeline. Returns a Splice, or
     the reason why it cannot be done.
 
     Up to the drop A is heard, ridden to B's tempo, with B's melody rising under it. From the drop on
-    B is heard exactly as captured, and A's melody plays along for four bars if the chords fit.
+    B is heard exactly as captured, and A's melody plays along for four bars if the chords fit. With
+    `sure` they have to.
     """
     lo, ga = _beats_near(tl, listener, max(a_start, tl.tail), a_drop, a_end)
     b_lo, gb = _beats_near(tl, listener, b_start, b_drop, tl.head)
@@ -175,12 +177,16 @@ def mix_drops(tl, listener, a_start, a_drop, a_end, b_start, b_drop, earliest, k
             (len(xa) + len(xb)) / SR / max(listener.stem_speed, 1e-3) * 1.3 + 5 < time_left(s0):
         sa, sb = listener.stems(xa), listener.stems(xb)
     if sa is None:
+        if sure and harmony(xa, xb).get(0, 0) < SURE_FIT:
+            return "the chords do not fit"
         old = fx.render(xa, src[:pre + 1], out)
         y[:n] = old[:n]
     else:
         fit = harmony(sa["other"] + sa["bass"], sb["other"] + sb["bass"])
         shift = _shift(fit) if key else 0
         good = fit.get(shift, 0)
+        if sure and good < SURE_FIT:
+            return "the chords do not fit"
         bend = np.clip((k + pre) / 8, 0, 1) * shift
         old = {name: fx.render(x, src, dst, None if name == "drums" else bend, name == "other",
                                0.004 if name == "drums" else 0.012) for name, x in sa.items()}

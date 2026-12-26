@@ -38,6 +38,11 @@ CUT = 30      # seconds of head start above which moving on cuts the old song sh
 ENDED = 20    # seconds of silence after the last song before a recorded mix starts by itself
 LOOK = 3      # changes of a recorded mix that are kept ready
 BRIEF = 20    # a track shorter than this, in seconds, is an interlude or was skipped
+STOPS = 4     # seconds that a player may take to stop, once a recording is over
+JOINS = 15    # seconds of live music within which its first title has to arrive, after a recorded mix
+WAITS = 20    # seconds that music which stops while the head start still fills has to come back, before
+              # the little that is stored is played
+AGAIN = 20    # seconds after which a player that did not start again is asked once more, twice at most
 
 
 @dataclass
@@ -65,6 +70,11 @@ class Track:
     @property
     def key(self):
         return self.title, self.artist
+
+
+def joined(a, b):
+    """Whether a song runs on into the next one, as on an album without gaps."""
+    return bool(a.album and a.album == b.album and not b.skipped and b.start - b.prev_end < 0.05 * SR)
 
 
 @dataclass
@@ -95,17 +105,19 @@ class Status:
     sure: bool = False       # it is planned, and not just what is left of the song by the player's clock
     mix: float = None        # seconds until the mix starts, 0 while it plays, None if none is planned
     wait: float = 0.0        # seconds of the next song still to be heard before its mix can be planned
+    rest: float = 0.0        # the music stopped while the head start was filling: seconds it may take to go on
 
 
 class Engine:
     def __init__(self, listener, lead=60.0, max_blend=24.0, on_need_next=lambda: None,
-                 on_filled=lambda: None, effects=tuple(EFFECTS), edm=False, whole=False):
+                 on_filled=lambda: None, effects=tuple(EFFECTS), edm=False, whole=False, on_live=None):
         self.listener = listener
         self.target = int(lead * SR)
         self.max_blend = max_blend
         self.effects = effects
         self.on_need_next = on_need_next
         self.on_filled = on_filled
+        self.on_live = on_live     # asks the player to go on, so that live music follows a recorded mix
         self.lock = threading.RLock()
         self.whole = whole         # listen first: record everything, then mix it
         self.tl = Record() if whole else Timeline(lead + 180)
@@ -117,6 +129,13 @@ class Engine:
         self.state = "recording" if whole else "waiting"
         self.over = False          # a recorded mix has been played to its end
         self.done = None           # samples of silence since the last song of a recording ended
+        self.broken = False        # a recording stopped in the middle of a song that may still go on
+        self.closing = None        # sample up to which it waits for the player to stop
+        self.joint = None          # sample at which live music follows a recorded mix
+        self.back = False          # and it has begun to
+        self.nudged = None         # a song that the player was asked to leave, since it had just been heard
+        self.calls = 0             # how often the player was asked for it, and when
+        self.called = 0.0
         self.refused = set()       # drops that turned out not to go together
         self.songs = 0
         self.paused = False        # nothing is played
@@ -124,6 +143,7 @@ class Engine:
         self.asked_at = None       # when the player was last asked to stop because we are full
         self.gate = True           # swallow silence until music arrives
         self.ended = False
+        self.waited = 0            # samples since the music ended before any of it was heard
         self.skip = False
         self.leaving = None        # the song that was playing when moving on was asked for
         self.hunt = None           # looking for two drops to mix
@@ -134,6 +154,11 @@ class Engine:
     # -- capture side ---------------------------------------------------------------------------
     def feed(self, x):
         with self.lock:
+            if self.closing is not None:  # the mix is being planned, and the player is about to stop
+                self.tl.append(x)
+                if self.tl.head >= self.closing:
+                    self._stopped(STOPS)
+                return
             if self.ended or (self.paused and not self.filling):
                 return
             if self.gate:
@@ -153,23 +178,60 @@ class Engine:
     def _oldest_needed(self):
         return self.p if self.splice is None else min(self.p, self.splice.src_in)
 
-    def track(self, title, artist="", album="", skipped=False, finished=False):
+    def track(self, title, artist="", album="", skipped=False, finished=False, left=None):
+        """left: seconds of the song that are left, given for the first song after a recorded mix."""
         with self.lock:
             if self.whole and self.state != "recording":
                 return  # the player does something else while its recording is heard
             t = Track(title, artist, album, hint=self.tl.head, skipped=skipped,
                       finished=finished)
-            if self.tracks and self.tracks[-1].key == t.key and \
-                    self.tl.head - self.tracks[-1].hint < 5 * SR:
-                return  # the same change reported twice
-            if len(self.tracks) == 1 and self.tl.head < 3 * SR:
-                self.tracks.clear()  # it was shown by a player, but another song is what plays
-            if not self.tracks:
-                t.state, t.start = "done", 0
-            self.tracks.append(t)
-            self.ended = False
-            if skipped and not self.hunt and not self.whole:
-                self._move_on()
+            if self.joint is None or not self._join(t, left):
+                self._append(t)
+            again = self.nudged is t
+        if again:
+            self.on_need_next()
+
+    def _append(self, t):
+        if self.tracks and self.tracks[-1].key == t.key and \
+                self.tl.head - self.tracks[-1].hint < 5 * SR:
+            return  # the same change reported twice
+        if len(self.tracks) == 1 and self.tl.head < 3 * SR:
+            self.tracks.clear()  # it was shown by a player, but another song is what plays
+        if not self.tracks:
+            t.state, t.start = "done", 0
+        self._came_back()
+        if self.nudged is not None:
+            t.skipped = t.skipped and self.tracks[-1] is not self.nudged  # that was not the listener
+        self.tracks.append(t)
+        self.ended = False
+        if t.skipped and not self.hunt and not self.whole:
+            self._move_on()
+
+    def _join(self, t, left):
+        """The first song after a recorded mix. False if this is not it, but one that comes later."""
+        heard = self.tl.head - self.joint
+        if heard > JOINS * SR:
+            return False
+        if self.tracks and self.tracks[-1].hint >= self.joint and self.tracks[-1].state == "located":
+            if self.tracks[-1].key == t.key:
+                return True        # the same change reported twice
+            if heard > 3 * SR:
+                return False
+            self.tracks.pop()      # it was shown by a player, but another song is what plays
+        last = self.tracks[-1] if self.tracks else None
+        same = last is not None and last.key == t.key
+        if same and self.broken and (left is None or not last.end or
+                                     abs(left * SR - (last.end - self.tl.head)) < 10 * SR):
+            return True            # it goes on where the recording stopped
+        if heard > 3 * SR:
+            return False
+        # Nothing is between the two, so there is no need to look for the place where they meet
+        t.hint = t.start = t.prev_end = self.joint
+        t.state, t.skipped = "located" if last else "done", self.broken
+        self.tracks.append(t)
+        if same and not self.broken:
+            self.nudged = t        # a playlist that is over starts its last song again
+        return True
 
     def ends_in(self, seconds):
         """The player says how much is left of the song that is being captured."""
@@ -190,8 +252,10 @@ class Engine:
     def pause(self):
         """The player has stopped."""
         with self.lock:
-            if self.whole and self.state != "recording":
-                return
+            if self.closing is not None:
+                self._stopped(2.0)
+            if self.whole and self.state != "recording" or self._silent() and not self.paused:
+                return  # it has not started again yet, which must not stop the mix
             if self.filling or not self.paused:
                 self.paused, self.filling, self.asked_at = True, False, None
                 if not self.gate:
@@ -205,39 +269,89 @@ class Engine:
             self.paused = self.filling = False
             self.asked_at = None
             if not keep_ended:
+                self._came_back()
                 self.ended = False
 
     def finish(self):
         """The queue has ended: play out what is stored."""
         with self.lock:
+            if self.closing is not None:
+                self._stopped(6.0)
+            if self._silent():     # the mix is still heard, and music may follow yet
+                self.filling = False
+                return
             if not self.ended and not self.gate:
                 self.tl.drop_trailing_silence(6.0, self.p)  # the wait for a song that did not come
             if self.whole:  # more may follow; if nothing does, the mix starts
                 if self.state == "recording" and not self.gate:
                     self.gate, self.done = True, 0
                 return
+            if not self.ended:
+                self.waited = 0
             self.ended = True
             self.filling = False
             self.gate = True
+            if self._may_return() and not self.waited and self.lead > 0:
+                log.info("the music stopped after %.0f s, before the head start was full: waiting %d s for it "
+                         "to go on", self.lead / SR, WAITS)
 
-    def play_mix(self):
+    def _may_return(self):
+        """The music has ended while the head start was filling, a moment ago. Another song may have been
+        picked. To play the little that is stored would leave too little head start for any mix."""
+        return self.ended and self.state in ("waiting", "buffering") and self.waited < WAITS * SR
+
+    def _came_back(self):
+        if self._may_return() and self.lead > 0:
+            log.info("it is back after %.0f s, the head start goes on filling", self.waited / SR)
+
+    def play_mix(self, why="the listener wants to hear the mix"):
         """Enough is recorded: plan the mix and play it."""
         with self.lock:
             if not self.whole or self.state != "recording" or not self.tl.head:
                 return
             if self.paused or self.done is None:  # in the middle of a song
-                self.tl.drop_trailing_silence(6.0, 0)
                 last = self.tracks[-1] if len(self.tracks) > 1 else None
                 if last and last.state == "new":
                     last.prev_end = last.start = min(last.hint, self.tl.head)
-                if last and self.tl.head - last.start < HEARD * SR:
-                    self.tracks.pop()  # hardly begun, so the one before is the last
-                    self.tl.head = last.prev_end
-                else:
-                    self.tl.fade_out(8)
+                self.broken = True
+                if self.on_live is None:
+                    self.tl.drop_trailing_silence(6.0, 0)
+                    self._round_off()
+                elif not self.paused:  # what the player still plays is part of the song that goes on
+                    self.closing = self.tl.head + STOPS * SR
             self.ended, self.gate, self.paused, self.filling = True, True, False, False
             self.state = "planning"
+            log.info("recording over after %.0f s, song %d: %s", self.tl.head / SR, len(self.tracks), why)
         self.on_filled()
+
+    def _stopped(self, seconds):
+        """The player has stopped after a recording. The silence since then is not part of it."""
+        self.tl.drop_trailing_silence(seconds, self.tracks[-1].start if self.tracks else 0)
+        self.closing = None
+
+    def _hardly(self, t):
+        """Whether a recording stopped when this song had hardly begun."""
+        return self.broken and len(self.tracks) > 1 and t is self.tracks[-1] and t.state != "done" and \
+            self.tl.head - t.start < HEARD * SR
+
+    def _round_off(self):
+        """Give a recording that stopped in the middle of a song an end, because it does not go on."""
+        last = self.tracks[-1] if self.tracks else None
+        if last and self._hardly(last):
+            self.tracks.pop()      # so the one before is the last
+            self.tl.head = last.prev_end
+        else:
+            p = max([self._position()] + [s.src_in for s in self.pending])
+            n = min(8, (self.tl.head - p) / SR - 0.5)
+            if n > 0:
+                self.tl.fade_out(n)
+        self.broken = False
+        if self.tracks:
+            self.tracks[-1].end = self.tl.head
+
+    def _silent(self):
+        """Whether the music that is to follow a recorded mix has not started yet."""
+        return self.joint is not None and self.tl.head == self.joint
 
     def quiet_for(self, limit=3.0):
         """Seconds of silence at the end of the capture."""
@@ -322,7 +436,12 @@ class Engine:
             if self.paused or self.state in ("recording", "planning"):
                 return out
             if self.state in ("waiting", "buffering"):
-                if not (self.lead >= self.target or (self.ended and self.lead > 0)):
+                if self.ended and 0 < self.lead < self.target:
+                    self.waited += n
+                    if not self._may_return():
+                        log.info("nothing came back: playing the %.0f s that are stored", self.lead / SR)
+                if not (self.lead >= self.target or (self.ended and self.lead > 0)) or \
+                        self._may_return() and self.lead < self.target:
                     return out
                 self.state = "playing"
             i = 0
@@ -347,7 +466,7 @@ class Engine:
                 elif self.pending:
                     self.splice, self.splice_pos = self.pending.pop(0), 0
                 else:  # caught up with the capture
-                    self.state = "waiting" if self.ended else "buffering"
+                    self.state = "waiting" if self.ended or self._silent() else "buffering"
                     self.over = self.whole
                     self.gate = self.gate or self.ended
                     break
@@ -358,8 +477,11 @@ class Engine:
         """Locate song boundaries and prepare at most one transition."""
         if self.whole:
             return self._tick_whole()
+        if self.joint is not None:
+            self._rejoin()
         with self.lock:
             self._forget()
+            self.tl.forget(self.p - 180 * SR)
             now = time.monotonic()
             full = self.filling and self.lead >= self.target and \
                 (self.asked_at is None or now - self.asked_at > 2)
@@ -389,8 +511,7 @@ class Engine:
             left = memory_left()
             if (self.done or 0) > ENDED * SR or self.tl.head > self.tl.cap - 30 * SR or \
                     left is not None and left < KEEP_FREE:
-                log.info("recorded all of it" if self.done else "no room to record more")
-                self.play_mix()
+                self.play_mix("the music has ended" if self.done else "there is no room for more")
         elif self.state == "planning":
             self._locate_all()
             if self._study_one():
@@ -408,6 +529,57 @@ class Engine:
             with self.lock:
                 self._forget()
                 self.tl.forget(self.p - 60 * SR)
+            self._go_live()
+
+    def _go_live(self):
+        """Towards the end of a recorded mix: listen to the player again, a head start before the end, so
+        that the last song of the mix is mixed into what comes next like any other."""
+        with self.lock:
+            if self.on_live is None or not self.whole or self.paused or self.closing is not None:
+                return
+            left = self.lead - sum(max(0, s.drain) for s in self.pending)
+            unplanned = any(t.state != "done" and not self._hardly(t) for t in self.tracks[1:])
+            if left > (self.target // 2 if unplanned else self.target + 5 * SR):
+                return
+            self.whole, self.ended, self.gate, self.done = False, False, True, None
+            self.joint, self.calls, self.called = self.tl.head, 1, time.monotonic()
+            self.tl.cap = self.target + 180 * SR
+            for t in self.tracks[:-1]:
+                t.tried = True     # EDM mode is not to take back what is planned for them
+        log.info("%.0f s of the mix are left: listening to the music app again", self.lead / SR)
+        self.on_live()
+
+    def _rejoin(self):
+        """One step from a recorded mix to live music."""
+        with self.lock:
+            now, silent = time.monotonic(), self._silent()
+            left = self.lead / SR
+            if not silent and not self.back:
+                self.back = True
+                log.info("live music follows the mix, %.0f s ahead of the listener", left)
+            if not silent:
+                if self.tl.head - self.joint > JOINS * SR and self._position() >= self.joint:
+                    log.info("the mix is over, live music goes on")
+                    self.joint, self.broken = None, False
+                elif self.tl.head - self.joint > JOINS * SR:
+                    self.broken = False  # it has gone on, or another song has taken its place
+                return
+            if self.broken:
+                last, soon = self.tracks[-1] if self.tracks else None, 15
+                if last and self._hardly(last):  # before it is mixed in for want of time
+                    left -= (self.tl.head - last.prev_end) / SR
+                    soon = min(self._window()[1] + 8, max(15, self.target // 2 / SR))
+                if left < soon:
+                    self._round_off()
+                    self.joint = self.tl.head
+            if self.state == "waiting" and self.calls < 9:
+                self.calls = 9
+                log.info("the mix is over, and no music has followed")
+            if self.paused or self.calls > 2 or now - self.called < AGAIN:
+                return
+            self.calls, self.called = self.calls + 1, now
+        log.info("the music app did not start, asking it again")
+        self.on_live()
 
     def _locate_all(self):
         with self.lock:
@@ -415,6 +587,8 @@ class Engine:
                 if t.state == "new" and not self._locate(t):
                     if not self.ended:
                         return
+                    if self.broken and self.on_live is not None and t is self.tracks[-1]:
+                        break      # located once it goes on
                     t.prev_end = t.start = min(t.hint, self.tl.head)
                     t.state = "located"
             # songs that were skipped after a moment are left out
@@ -436,33 +610,39 @@ class Engine:
         """Look for the drops of one song that is recorded to its end. False when there is none left."""
         with self.lock:
             i = next((i for i, t in enumerate(self.tracks) if t.drops is None), None)
-            if not self.edm or i is None or not self.ended and (
+            if i is None or not self.ended and (
                     i + 1 >= len(self.tracks) or self.tracks[i + 1].state == "new"):
                 return False
             t, end = self.tracks[i], self._end_of(i)
         t.drops = study(self.tl, self.listener, t.start, end)
+        log.info("recorded %s: %.0f s, %d drops", t.title, (end - t.start) / SR, len(t.drops))
         return True
 
     def _mix_next(self):
         """Prepare the next change of a recorded mix that is not ready yet."""
         with self.lock:
             i = next((i for i, t in enumerate(self.tracks) if i and t.state != "done"), None)
-            if i is None or len(self.pending) >= LOOK and not self.skip:
+            if i is None or self._hardly(self.tracks[i]):
+                return
+            # all of them have to be ready when the end is near, and live music is to follow
+            near = self.on_live is not None and self.lead < self.target + 120 * SR
+            if len(self.pending) >= LOOK and not self.skip and not near:
                 return
             prev, t, p = self.tracks[i - 1], self.tracks[i], self._position()
             # where the song before is as recorded again after its own change
             p = max([p] + [s.src_in for s in self.pending if s.src_in <= t.prev_end])
-            songs = [Song(x.start, self._end_of(k), x.drops or []) for k, x in
-                     enumerate(self.tracks) if k >= i - 1]
-        way = route(songs, prev.entry, prev.dropped, self.refused, p + 20 * SR) \
-            if self.edm and not self.skip else [None]
+            songs = [Song(x.start, self._end_of(k), x.drops or [], joined(x, y)) for k, (x, y) in
+                     enumerate(zip(self.tracks, self.tracks[1:] + [Track("")])) if k >= i - 1]
+            sure = not self.edm  # songs are played whole then, except where two drops clearly fit
+        way = [None] if self.skip else \
+            route(songs, prev.entry, prev.dropped, self.refused, p + 20 * SR, sure)
         if way[0] is None:
             t.entry = t.start
             return self._prepare(i, t)
         old, new = way[0]
         began = time.monotonic()
         s = mix_drops(self.tl, self.listener, prev.start, old.at, t.prev_end, t.start, new.at,
-                      p + 4 * SR, "key" in self.effects, lambda s0: (s0 - self._position()) / SR - 1)
+                      p + 4 * SR, "key" in self.effects, lambda s0: (s0 - self._position()) / SR - 1, sure)
         with self.lock:
             if self.skip or t.state == "done":
                 return
@@ -639,7 +819,7 @@ class Engine:
             short = min(B_SHORT, max(B_LEAST, (self.lead - t.start + t.prev_end) / SR - 17))
             urgent = self.tl.head - t.start >= short * SR and \
                 t.prev_end - self.p < close * SR
-            if enough or urgent or self.ended:
+            if enough or urgent or self.ended and not self._may_return():
                 return i, t
             return None
         return None
@@ -649,7 +829,7 @@ class Engine:
         with self.lock:
             t.state = "done"
             lead, p = self.lead, self._position()
-            if self.state in ("waiting", "buffering") and not self.ended:
+            if self.state in ("waiting", "buffering") and (not self.ended or self._may_return()):
                 lead = max(lead, self.target)  # nothing plays until it is complete
             if self.whole:  # nothing has to be saved or won back
                 lead = 240 * SR
@@ -657,7 +837,7 @@ class Engine:
             if any(s.src_out < t.start < s.src_in for s in self.pending):
                 return  # it begins in a stretch that a planned mix leaves out
         gap = t.start - t.prev_end
-        if prev.album and prev.album == t.album and not t.skipped and gap < 0.05 * SR:
+        if joined(prev, t):
             t.how = "left as recorded, same album"
             return
         if prev.brief:
@@ -785,7 +965,8 @@ class Engine:
             state = "paused" if self.paused else self.state
             return Status(state, self.lead / SR, self.target / SR, now, nxt, self.filling,
                           self.songs or len(self.tracks), self.tl.head / SR, self.whole,
-                          *self._countdown(now, nxt), self._hearing(nxt))
+                          *self._countdown(now, nxt), self._hearing(nxt),
+                          max(0.0, WAITS - self.waited / SR) if self._may_return() and self.lead > 0 else 0.0)
 
     def _hearing(self, nxt):
         """Status.wait: a mix is planned once enough of the next song is there to lay over the old one."""

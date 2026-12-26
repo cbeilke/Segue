@@ -35,6 +35,9 @@ class Timeline:
             out[lo - a + first:hi - a] = self.buf[:n - first]
         return out
 
+    def forget(self, before):
+        """Old audio is overwritten by itself. A Record has to be told."""
+
     def drop_trailing_silence(self, max_seconds, floor, threshold=1e-4):
         """Rewind the head over silence, never past `floor`. Returns samples dropped."""
         lo = max(self.tail, self.head - int(max_seconds * SR), int(floor))

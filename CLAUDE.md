@@ -2,8 +2,8 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.23 (alpha 23)**, built on
-2026-12-25. `README.md` describes what it does for the listener.
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.26 (alpha 26)**, built on
+2026-12-26. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
 Music or a way to hear the result. a0.5 was built and tested on Windows 11 with an NVIDIA card.
@@ -25,7 +25,12 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
 2. **The four styles of a0.19** (`_swap`, `_chop`, `_riser`, `_spin`) and the new choice of style. A listener
    liked the first of each, and the new echo out. They have been heard once each, so keep listening.
 3. **The ten styles of a0.22** (`_dive`, `_jet`, `_gate`, `_half`, `_breakdown`, `_phone`, `_scratch`, and
-   `reverse`, `wind`, `_freeze` without a shared beat). None of these ten has been judged by ear yet.
+   `reverse`, `wind`, `_freeze` without a shared beat). A listener liked two flangers, two low-pass
+   dives and a scratch (from a song without vocals into one full of them), and gave the
+   first telephone 6 of 10: the new song started loud and was there within one bar. Since a0.25 it climbs from
+   15 dB below its level over up to 8 bars (`held(build=…)`), and its beat waits for that. The change has been
+   measured, not heard. The rest have not been judged by ear yet.
+   *From the mix into live music* (a0.25) and `WAITS` (a0.26) have run with a simulated player only.
    They were tested on synthetic songs and measured on real ones for levels only. Expect some to need work
    or to go.
 4. **Drop to drop since a0.18**: that a new song's drop must be as strong as the old one's was measured on
@@ -54,7 +59,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 726 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 774 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -87,7 +92,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a0.23 dist/Segue-a0.23-Setup.exe dist/Segue-a0.23-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.23 (alpha 23)"
+    gh release create a0.26 dist/Segue-a0.26-Setup.exe dist/Segue-a0.26-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.26 (alpha 26)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -149,10 +154,35 @@ Ideas that explain most of the code:
   starts where the listener is. A change already planned for the end of the song is planned again.
   Below `CUT` seconds of head start the old song plays to its end instead, which wins some back.
 - **Listen first** (`Engine.whole`, `whole.py`): an engine of its own, with a `Record` in place of the
-  `Timeline`. States: `recording` (silent), `planning`, `playing`, then `over`, and the window makes a
-  normal engine again. `route` picks the drops for all changes together, `mix_drops` and `_prepare` make
+  `Timeline`. States: `recording` (silent), `planning`, `playing`. `route` picks the drops for all changes together, `mix_drops` and `_prepare` make
   the mixes. While the mix plays, what the player does is ignored. 16 bits per sample, 0.7 GB per hour,
   in memory only.
+- **From the mix into live music** (`Engine._go_live`, `_rejoin`, `_join`, since a0.25): when what is left of the
+  mix is worth one head start, not counting what planned overlaps still use up, the same engine drops `whole`,
+  captures again behind the recording (`joint`) and asks the player to go on (`on_live`, `MediaSession.listen`).
+  The last song is then mixed like any other. Cut off by *Play the mix*, it is captured until the player has
+  stopped (`closing`), so it goes on where it was; `Follower.join` has the song reported again, and its time
+  left tells whether it is the same place. A last song with less than 45 s recorded is planned live
+  (`_hardly`). When nothing follows, the player is asked twice more, then the recording gets its end after all
+  (`_round_off`). Until live music arrives, a player that is paused must not pause the mix (`_silent`). A
+  playlist that is over tends to start its last song again, so the player is sent on once (`nudged`). Without
+  `on_live` it is as before: `over`, and the window makes a new engine.
+- **Music that stops while the head start fills** (`Engine._may_return`, `WAITS`, since a0.26): a listener picked
+  another song 15 s after the start. The player was gone for 11 s, which `finish` took for the end of the
+  queue: the 12 s that were stored were played, and 10 s of head start were left for good, too little for any
+  mix. Now nothing is played or planned for 20 s after that; `Status.rest` counts them down in the window.
+  Once music has been heard, an ending is played out at once as before.
+- **The log on sound** (`devices.Watch`, since a0.25): dropouts, music lost on the way in, a device that stops
+  calling, and a line per hour and at the end. The callbacks only count; the feed thread writes. A log without
+  "Segue closed" at the end means that Segue was ended from outside or crashed.
+- **Listen first without EDM mode** (`sure` in `whole.route`, `whole.fit` and `mix_drops`, since a0.24): the
+  listener wants a drop to drop mix there "when it fits, but only when it fits". Every song is studied for drops,
+  in EDM mode or not. Both drops must rise by 10 dB, the new one must be about as strong, the tempos lie within
+  10%, and the chords have to fit: 0.6 around the drops, where any two songs have 0.53 at the median, and 0.5
+  in the passage that is mixed. Measured on 48 real songs: 2 to 6 such mixes per 30 changes among songs of
+  about one tempo, hardly any in a mixed playlist (at 12 dB it was one in 60 changes at 140 BPM). Of 14 pairs
+  that passed `fit`, `mix_drops` made 11 and refused 3 for their chords. None has been heard yet. The old song is past its middle and was heard for 90 s, the new one is entered before its middle.
+  Everything else is an ordinary change. Album tracks without a gap are left alone.
 - A new song's drop has to be about as strong as the old one's (`drops.weaker`). As long as only a quiet
   opening has been heard, the bass that joins the verse looks like a drop.
 - **Drop to drop** (`Engine.hunt`, `drops.py`): on the button, or in EDM mode. A drop of this song is looked for
@@ -186,6 +216,9 @@ Ideas that explain most of the code:
   its first 31 s were lost; the listener called one of those "a bad mix". Since a0.23 A plays to its end, B
   comes in at most two bars before that, and only A's beat goes on (`_long_layout` with `limit`), as it
   always did at low head start. Without a beat to loop, the `WAITING` styles are left out, or get 4 bars.
+- **Backspin in overlaps**: `_lay_over` drops `spin` where the bed is A's beat alone (a0.24). The listener called
+  such a mix "close to perfect then it played the back swipe": what was spun back was a loop of drums and
+  bass, under a new song that had played for bars. It stays where A itself still plays, and in `_hit`.
 - **Where the new beat hits** (`Desk.moment`): at the usual head start B enters over a loop of A's beat, so
   styles differ in how that beat is handed over. `_echo`, `_build`, `_riser`, `_spin` and `_chop` do it at the
   bar where B's drums come in, or at the start of a phrase near the middle if B has had them all along.
@@ -196,7 +229,9 @@ Ideas that explain most of the code:
   pairs, with both kinds of music counting the same. With fifteen styles: on 107 pairs of varied songs
   bass swaps lead with 17% and part swaps are 7%, on 89 pairs from a bass music station part swaps lead with
   25%; no style is above that, and all are used. `tests/real_traits.json` keeps the measured traits of those
-  pairs (numbers only) so that a test can check this. After adding a trait or style, fit them again. It is
+  pairs (numbers only) so that a test can check this. After adding a trait or style, fit them again,
+  also with `hit` at 0: *Listen first* has that in 4 of 10 overlaps, which gave flangers four of the first ten
+  changes of a playlist up to a0.23. It is
   not a trained model. The log says what came close (`Splice.note`). In `_change`, loop builds count for more when head start is short: they
   win the most back. Wash and backspin are scored from `LEVEL` in the same way (`_driven`: drums against
   the rest in A's last 12 s; `quiet`: a new song that starts too softly for a dead stop). The listener

@@ -79,6 +79,44 @@ def test_route_finds_another_way_when_a_pair_is_refused():
     assert late[0].at > 100 * SR
 
 
+NOTES = 1 + np.cos(np.arange(12) * np.pi / 6)                   # no shift by two semitones makes up for six
+
+
+def sure_pair(**new):
+    """Two songs that go together drop to drop, after changes to the drops of the second one."""
+    s = songs((50, 110, 200), (60, 180))
+    for d in s[0].drops + s[1].drops:
+        d.notes = NOTES
+    for d in s[1].drops:
+        for name, value in new.items():
+            setattr(d, name, value)
+    return s
+
+
+def test_without_edm_mode_most_of_both_songs_is_heard():
+    s = sure_pair()
+    (old, new), = route(s, 0, sure=True)
+    assert (old, new) == (s[0].drops[2], s[1].drops[0])         # past the middle, and before it
+    assert route(sure_pair(), 130 * SR, sure=True) == [None]    # only 70 s of it would be heard
+    s[0].drops.pop()
+    assert route(s, 0, sure=True) == [None] and route(s, 0) != [None]
+
+
+@pytest.mark.parametrize("new", [
+    dict(period=60 / 145), dict(gain=9.5), dict(power=(-15.5, -8)), dict(power=(-10, -12.5)),
+    dict(power=None), dict(notes=np.roll(NOTES, 6)), dict(notes=None)],
+    ids=["tempo", "rise", "bass", "level", "unknown", "chords", "no notes"])
+def test_without_edm_mode_drops_have_to_suit_both_songs(new):
+    assert route(sure_pair(**new), 0, sure=True) == [None]
+    assert route(sure_pair(**new), 0) != [None]                 # EDM mode takes what works
+
+
+def test_without_edm_mode_an_album_without_gaps_is_left_alone():
+    s = sure_pair()
+    s[0].joined = True
+    assert route(s, 0, sure=True) == [None] and route(s, 0) != [None]
+
+
 class Whole(Sim):
     """Records the songs, then plays the mix."""
 
@@ -130,6 +168,25 @@ def test_mix_without_edm_mode_plays_whole_songs():
     assert all(t.how and not t.dropped for t in tracks[1:]), [t.how for t in tracks]
     assert "straight" not in tracks[1].how
     assert len(y) > 0.6 * len(s.src)
+
+
+def test_mix_without_edm_mode_throws_in_a_drop_where_it_fits():
+    s = Whole([edm(128, times=3), edm(126, times=2, seed=1), song(100, bars=40, seed=2)]).record()
+    s.e.play_mix()
+    tracks = list(s.e.tracks)
+    s.mix()
+    assert tracks[1].how.startswith("Drop to drop") and tracks[1].dropped
+    assert tracks[2].how and not tracks[2].dropped              # the next one has no drop
+
+
+@pytest.mark.parametrize("other", [dict(bpm=145), dict(bpm=126, root=51)], ids=["tempo", "chords"])
+def test_mix_without_edm_mode_leaves_other_drops_alone(other):
+    s = Whole([edm(128, times=3), edm(times=2, seed=1, **other)]).record()
+    s.e.play_mix()
+    tracks = list(s.e.tracks)
+    s.mix()
+    assert tracks[0].drops and tracks[1].drops                  # both have some
+    assert tracks[1].how and not tracks[1].dropped and "Drop" not in tracks[1].how
 
 
 def test_mix_can_be_asked_for_in_the_middle_of_a_song():

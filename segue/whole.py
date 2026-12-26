@@ -17,6 +17,12 @@ HEARD = 45         # seconds of a song that are heard at least
 LIKED = 100        # and what suits most of them, when it is left at a drop
 LENGTHY = 15 * 60  # a "song" longer than this is a mix already, and is left as it is
 REST = 30          # seconds that have to follow the drop at which a song is entered
+# Without EDM mode a song is played whole, unless its drop and the next song's are clearly made for each other
+SURE_HEARD = 90    # seconds of the song that are heard at least
+SURE_TEMPO = 1.1   # tempo difference; 130 to 141 BPM was liked
+SURE_RISE = 10     # decibels by which the bass has to rise at both; many drops at 140 BPM have 10 or 11
+SURE_POWER = 4.5, 4  # decibels by which the new drop may be softer, in the bass and overall
+SURE_CHORDS = 0.6  # how well the notes around both drops go together; 0.53 is usual for any two songs
 LONGEST = 4 * 3600 # seconds that are recorded at most
 KEEP_FREE = 3e9    # bytes of memory that are left to everything else
 
@@ -101,6 +107,7 @@ class Song:
     start: int
     end: int
     drops: list = field(default_factory=list)
+    joined: bool = False     # runs on into the next one, as on an album without gaps
 
 
 def study(tl, listener, start, end):
@@ -124,7 +131,7 @@ def study(tl, listener, start, end):
         if grid is None or grid.confidence < MIN_CONFIDENCE:
             continue
         near = tl.get(max(start, at - 8 * SR), min(end, at + 8 * SR))
-        if listener.stem_model is not None:
+        if listener.stem_model is not None and listener.stem_speed > 2:  # else it would fall behind
             parts = listener.stems(near)
             near = parts["other"] + parts["bass"]
         notes = chroma(near)
@@ -134,19 +141,25 @@ def study(tl, listener, start, end):
 
 
 @lru_cache(20000)
-def fit(a, b):
-    """How well drop `a` leads into drop `b`, about 0 to 2, or None when it cannot."""
+def fit(a, b, sure=False):
+    """How well drop `a` leads into drop `b`, about 0 to 2, or None when it cannot. With `sure`, also
+    None when it can but does not clearly suit both."""
     if weaker(b.power, a.power):
+        return None
+    if sure and (min(a.gain, b.gain) < SURE_RISE or a.power is None or b.power is None or
+                 any(x - y > most for x, y, most in zip(a.power, b.power, SURE_POWER))):
         return None
     pa = a.period / 2 if 60 / a.period < 90 else a.period
     ratio = min((abs(np.log2(b.period * k / pa)) for k in (0.5, 1, 2)))
-    if ratio > np.log2(MAX_TEMPO):
+    if ratio > np.log2(SURE_TEMPO if sure else MAX_TEMPO):
         return None
     chords, shift = 0.2, 0
     if a.notes is not None and b.notes is not None:
         fits = {d: float(np.corrcoef(np.roll(a.notes, d), b.notes)[0, 1]) for d in range(-2, 3)}
         shift = _shift(fits)
         chords = fits[shift]
+    if sure and chords < SURE_CHORDS:
+        return None
     return 1 + 0.7 * chords - 0.1 * abs(shift) - 0.6 * ratio / np.log2(MAX_TEMPO) + \
         0.3 * min(1.0, b.gain / 20)
 
@@ -156,15 +169,17 @@ def _played(seconds):
     return -0.6 * min(2.0, ((seconds - LIKED) / LIKED) ** 2)
 
 
-def route(songs, entry, dropped=False, refused=(), soonest=0):
+def route(songs, entry, dropped=False, refused=(), soonest=0, sure=False):
     """The best way through the songs: for each change (drop to leave at, drop to enter at), or None
     for an ordinary change from the end of one song to the start of the next.
 
     entry    sample at which the first song is entered, at a drop or not
     soonest  sample before which it is not left at a drop
     refused  pairs of samples of drops that turned out not to go together
+    sure     only where it clearly suits both songs: the first is past its middle, and the second is
+             entered before its own, so that most of both is heard
     """
-    known = {}
+    known, heard = {}, SURE_HEARD if sure else HEARD
 
     def best(k, at, dropped):
         """(worth, changes) from song k on, when that is entered at a sample, at a drop or not."""
@@ -177,17 +192,19 @@ def route(songs, entry, dropped=False, refused=(), soonest=0):
         top = worth + _played(min(LIKED, (a.end - at) / SR)), (None,) + after
         # one drop of each song is heard in full before it is left at another
         for d in a.drops if dropped else a.drops[1:]:
-            if d.at - at < HEARD * SR or d.at < soonest:
+            if d.at - at < heard * SR or d.at < soonest or \
+                    sure and (a.joined or 2 * d.at < a.start + a.end):
                 continue
             for e in b.drops:
                 if e.at - b.start < EARLIEST * e.period * SR or b.end - e.at < REST * SR or \
-                        (d.at, e.at) in refused:
+                        (d.at, e.at) in refused or sure and 2 * e.at > b.start + b.end:
                     continue
-                f = fit(d, e)
+                f = fit(d, e, sure)
                 if f is None:
                     continue
                 worth, after = best(k + 1, e.at, True)
-                worth += f + _played((d.at - at) / SR)
+                s = (d.at - at) / SR
+                worth += f + _played(min(LIKED, s) if sure else s)
                 if worth > top[0]:
                     top = worth, ((d, e),) + after
         known[k, at] = top
