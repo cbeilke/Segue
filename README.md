@@ -20,15 +20,15 @@ Is it a dance music night? Segue can run the build-up of one song straight into 
 have a playlist ready? Let Segue *listen first*, and it plans the whole set, knowing every song in it.
 
 And you can watch it work. Two records lie side by side. One turns while its song plays. The other waits with
-the next song, starts to turn when the mix begins, and the whole window glows to the beat until the change is
-done. Then the song after that lands on the free deck, and it goes on.
+the next song, starts to turn when the mix begins, and the whole window glows in a new color on every beat until
+the change is done. Then the song after that lands on the free deck, and it goes on.
 
 All of it happens on your own PC. There is no account, and no audio is saved or uploaded.
 
 It is an alpha, so now and then it will surprise you. But press play once, let two songs meet, and the
 silence between songs will never sound normal again.
 
-![Two records on their decks during a mix. The one on the left is playing, the next one is coming in, and the window glows in the colors of both covers](docs/window.png)
+![Two records on their decks during a mix. The one on the left is playing, the next one is coming in, and the window glows](docs/window.png)
 
 ## What it does
 
@@ -76,7 +76,7 @@ down what is left of the song and, once the next mix is planned, when it starts.
 
 The window shows two decks. The record of the song you hear turns, with its cover on the label, and the needle moves
 inwards as the song goes on. The next song waits on the other deck. It starts to turn when the mix begins, and
-until the mix is over the window glows to the beat, in the colors of both covers. Then the song after that takes the
+until the mix is over the window glows and fades to another color with every beat. Then the song after that takes the
 place of the old one. Click the record that turns to pause. Click the one that waits, or push the crossfader over
 to it, for *Mix to next*. The bottom line says what the thing under the mouse does.
 
@@ -177,8 +177,8 @@ again. When there is no time to split two songs, Segue still uses the effects, o
 - **Press play again if the music pauses while I am away**: some music services pause after hours without
   anyone at the PC. If nobody has used the mouse or keyboard for five minutes, Segue asks the app to go on, up
   to three times. If it pauses again within a minute, Segue leaves it alone.
-- **Glow to the beat while songs are mixed**: never more than three pulses a second. Switch it off if you do not
-  want a window that flashes.
+- **Glow while songs are mixed, with a new color on every beat**: the colors fade into each other and stay about
+  equally bright, so nothing flashes. Switch it off if you want a plain window.
 - **Effects Segue may use**: untick any that you do not like.
 - **Updates**: Segue contacts GitHub only when you press *Check for updates*.
 
@@ -187,7 +187,7 @@ Log: `%APPDATA%\Segue\segue.log`
 ## Versions
 
 - **a1.00**: a new window with two turning records, the song that plays and the one up next, with their covers. While
-  they are mixed, the window glows to the beat. The records and the crossfader can be used with the mouse.
+  they are mixed, the window glows and changes its color with the beat. The records and the crossfader can be used with the mouse.
   *Listen first* no longer ends a recording when the PC is short of memory for a moment only.
 - **a0.27**: Segue presses play again when the music app pauses by itself in the middle of a song and nobody has
   used the PC for five minutes, as music services do after some hours. It can be switched off in Settings.

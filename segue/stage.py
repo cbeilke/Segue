@@ -1,6 +1,6 @@
 """Draws the decks of decks.py in the window, and moves them: records that turn, tone arms, a crossfader, and
-a glow over the whole window that follows the beat of a mix. All pictures are worked out on a thread of their own
-and only swapped here, so that a moving window takes next to nothing from the sound."""
+a glow over the whole window that takes on a new color with each beat of a mix. Nearly all pictures are worked out ahead on a
+thread of their own and only swapped here, so that a moving window takes next to nothing from the sound."""
 import ctypes
 import logging
 import queue
@@ -18,7 +18,7 @@ log = logging.getLogger("segue")
 TEXT, DIM, ACCENT = "#f2f2f4", "#a3a6b1", "#ff5a6e"
 FAST, SLOW, STILL = 25, 66, 150     # milliseconds between two pictures; beside a full-screen game; at rest
 FADER = 380, 372, 46                # the middle of the crossfader, and how far it goes to each side
-FASTEST = 60 / 176                  # seconds: the glow follows every other beat of anything faster
+GLOW = 0.048                        # seconds between two pictures of the glow
 
 
 class Words:
@@ -82,6 +82,16 @@ def full_screen():
     return state.value in (2, 3)
 
 
+def keep_awake():
+    """Have Windows send this thread a message four times a second. Tk looks whether a message is there and then
+    fetches it. When it has gone in between, such as one to repaint a window that no longer needs it, Tk waits for
+    the next one, and all its timers with it: for minutes, when nobody moves the mouse."""
+    try:
+        ctypes.windll.user32.SetTimer(None, 0, 250, None)
+    except AttributeError:
+        pass
+
+
 class Stage:
     def __init__(self, canvas, cover=lambda key: None, on_play=lambda: None, on_next=lambda: None,
                  on_hint=lambda text: None, glow=True, painter=None):
@@ -97,8 +107,9 @@ class Stage:
         self.fader, self.held = 0.0, None  # where the crossfader is, and where the mouse holds it
         self.goal = 0.0
         self.mix = None                    # (beats, samples into the mix, when that was, its length)
-        self.lit, self.level = 0.0, 0      # how far the glow has come up, and the step that is shown
-        self.shine = None                  # its pictures, kept until it has gone down again
+        self.lit, self.hue = 0.0, 0.0      # how far the glow has come up, and its color
+        self.glower = self.lamp = None     # what works its pictures out, and the one that is shown
+        self.lamped = -1.0                 # when that was made
         self.at = time.monotonic()
         self.looked, self.busy = 0.0, False
         self.shown = {}                    # item: picture
@@ -142,6 +153,7 @@ class Stage:
         self.spots = [D.mark(i * 360 / D.FRAMES)[1:] for i in range(D.FRAMES)]
         self.painter.ask("mark", lambda: (D.png(D.mark(i * 360 / D.FRAMES)[0]) for i in range(D.FRAMES)), 2)
         self.painter.ask("ring", lambda: [D.png(D.ring((255, 255, 255)))], 3)
+        self.painter.ask("glow", lambda: [D.Glow()], 4)
         if not self.painter.is_alive():
             self.painter.start()
 
@@ -185,9 +197,6 @@ class Stage:
         song = self.decks.songs[i]
         return song and ("label", song.key, i, 0 if self.covers[i] is None else id(self.covers[i]))
 
-    def _tint(self, i):
-        return D.tint(self.covers[i], D.TINTS[i])
-
     def _ask_for_pictures(self):
         fresh = False
         for i, song in enumerate(self.decks.songs):
@@ -204,24 +213,14 @@ class Stage:
                     art = D.plain_label(zlib.crc32(repr(song.key).encode()), D.TINTS[i])
                 self.painter.ask(name, lambda art=art: (
                     D.png(D.label(art, k * 360 / D.FRAMES)) for k in range(D.FRAMES)))
-        if all(self.decks.songs) and self.glow:
-            name = "glow", self._tint(0), self._tint(1)
-            if name not in self.pictures:
-                self.pictures[name], fresh = [], True
-
-                def work(colors=name[1:]):
-                    base, more = D.table(), D.light(colors)
-                    return (D.ppm(D.backdrop(base, more, k / (D.LEVELS - 1))) for k in range(D.LEVELS))
-                self.painter.ask(name, work, 6)
         if fresh:
             self._tidy()
 
     def _tidy(self):
         """Forget the pictures of songs that are gone."""
         keep = {self._name(i) for i in (0, 1)}
-        glows = [n for n in self.pictures if n[0] == "glow"][-1:]
-        for name in [n for n in self.pictures if n[0] in ("label", "glow")]:
-            if name not in keep and name not in glows:
+        for name in [n for n in self.pictures if n[0] == "label"]:
+            if name not in keep:
                 del self.pictures[name]
 
     def _collect(self, most=4):
@@ -230,7 +229,10 @@ class Stage:
                 name, data = self.painter.done.get_nowait()
             except queue.Empty:
                 return
-            if name in self.pictures or name[0] not in ("label", "glow"):
+            if name == "glow":
+                self.glower = data
+                continue
+            if name in self.pictures or name[0] != "label":
                 self.pictures.setdefault(name, []).append(self._photo(data))
             if data[:2] == b"P6":
                 return                     # a whole window is enough for one turn
@@ -291,38 +293,38 @@ class Stage:
         return abs(off) > 0.5
 
     def _draw_back(self, records, clock, dt):
-        on = self.glow and self.mix is not None and self.decks.mixing
-        self.lit = min(1.0, self.lit + dt / 1.2) if on else max(0.0, self.lit - dt / 0.9)
-        frames = next((v for n, v in reversed(self.pictures.items()) if n[0] == "glow"), [])
-        self.level = 0
-        if on and len(frames) == D.LEVELS:
-            self.shine = frames
-        elif not self.lit:
-            self.shine = None
-        if self.lit and self.shine:
-            bright = D.beat_glow(*self.beat(clock)) if self.mix else 0.3
-            self.level = int(round(self.lit * bright * (D.LEVELS - 1)))
-            self._put(self.back, self.shine[self.level])
-        else:
+        on = self.glow and self.glower is not None and self.mix is not None and self.decks.mixing
+        self.lit = min(1.0, self.lit + dt / 2) if on else max(0.0, self.lit - dt / 1.5)
+        if not self.lit:
             plain = self.pictures.get(("back", records))
             if plain:
                 self._put(self.back, plain[0])
+            return
+        if clock - self.lamped < GLOW:
+            return
+        self.lamped = clock
+        if on:                              # afterwards it goes down in the color it had
+            self.hue = D.hue(self.beat(clock + GLOW / 2))
+        ease = self.lit * self.lit * (3 - 2 * self.lit)
+        data = D.ppm(self.glower.picture(self.hue, D.GLOW * ease))
+        if self.lamp is None:
+            self.lamp = self._photo(data)
+        else:
+            self.lamp.configure(data=data)
+        self._put(self.back, self.lamp)
 
     def beat(self, clock):
-        """(seconds since the last beat that is heard, or None; seconds from beat to beat)"""
+        """How many beats of this mix have been heard, with the part of the one that is going on."""
         beats, into, when, _ = self.mix
-        if len(beats) < 2:
-            return None, 0.5
         at = into + ((clock - when) * SR if self.going else 0)
-        i = int(np.searchsorted(beats, at, "right")) - 1
-        if i < 0:
-            return None, 0.5
-        j = min(i, len(beats) - 2)
-        step = (beats[j + 1] - beats[j]) / SR
-        if step < FASTEST:
-            i -= i % 2
-        since = (at - beats[i]) / SR
-        return (since if since < 2.5 * max(step, 0.3) else None), max(step, FASTEST)
+        n = len(beats)
+        if n < 2:                           # no beat that could be followed
+            return at / SR
+        if at < beats[0]:
+            return float((at - beats[0]) / (beats[1] - beats[0]))
+        if at > beats[-1]:
+            return float(n - 1 + (at - beats[-1]) / (beats[-1] - beats[-2]))
+        return float(np.interp(at, beats, np.arange(n)))
 
     # -- the mouse ------------------------------------------------------------------------------------
     def _place_knob(self):

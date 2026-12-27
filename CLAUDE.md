@@ -39,8 +39,10 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
    wait after an interruption (`WAITS`, a0.26) has run with a simulated player only. Pressing play when a
    player pauses by itself (a0.27) was tried once with YouTube Music in Chrome, paused by a script after 315 s without
    input, and it played again within a second. Whether that gets past a "Continue watching?" message is not known.
-6. **The window of a1.00** was seen with a simulated engine only. Not checked with real music: whether the glow
-   goes with the beat as it is heard, and covers from Apple Music (YouTube Music in Chrome gives them).
+6. **The window of a1.00** has been seen during one real mix, with a first glow that flashed on the beat. The listener
+   asked for one color per beat instead. In one real mix from 135 to 150 BPM the colors changed 2.45 times a second,
+   which is 147 BPM. Not checked: whether they change on the beat as it is heard, and covers from Apple Music
+   (YouTube Music in Chrome gives them).
 
 Reviewed live: a0.18 played 24 changes in a row with EDM mode off (19 part swaps, 3 filter sweeps, 2
 effects). The head start went from 240 s to about 80 s in the first hour and then held at 70 to 80 s.
@@ -65,7 +67,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 852 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 854 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -190,16 +192,23 @@ Ideas that explain most of the code:
   between two songs, which looks like the end of the playlist, and a pause while the PC is used for
   something else. No mouse is moved, because a page only sees what happens inside it. The log says where in the
   song each stop was and how long nobody had been there.
-- **The window** (`stage.py`, `decks.py`, since a1.00): the listener asked for two records that take turns and a glow
-  over the whole window that pulses to the beat of a mix, with the progress bar and the countdown kept. One canvas
-  holds everything. Its pictures are painted ahead on a thread of their own (72 of each label, 16 steps of the
-  glow), and a tick only swaps them: 1 ms while a record turns, 4 to 6 ms with the glow, 40 times a second, less
-  often beside a full-screen game, not at all when minimized. A thread that needs Python every 20 ms, as the sound
-  does, was as punctual with the window moving as without it (0.6 ms late at worst). `Splice.beats` has the beats
-  of each mix, `Status.mixing` and `into` where it is, and `AudioIO.behind` how far the ears are behind the engine.
-  Beats faster than 176 a minute light up every other time, so that it never flashes more than three times a
-  second. Covers come from the media session and stay in memory. A browser first shows the one of the song before
-  (`media.LOOKS`). Tests share one main window per process: Windows sometimes fails to load Tk a second time.
+- **The window** (`stage.py`, `decks.py`, since a1.00): the listener asked for two records that take turns and a
+  glow over the whole window that goes with the beat of a mix, with the progress bar and the countdown kept. One
+  canvas holds everything. Its pictures are painted ahead on a thread of their own (72 of each label), and a tick
+  only swaps them: 1 ms, 40 times a second, less often beside a full-screen game, not at all when minimized. The
+  glow is worked out when it is shown (`decks.Glow`), 20 times a second, which takes about 29% of one core during
+  a mix. A thread that needs Python every 20 ms, as the sound does, was at worst 1.5 ms late then, and 0.6 ms
+  without the window. `Splice.beats` has the beats of each mix, `Status.mixing` and `into` where it is, and
+  `AudioIO.behind` how far the ears are behind the engine. The first glow flashed on each beat, in the colors of
+  both covers. The listener found that too intense and asked for a steady one that fades through colors, one per
+  beat: `decks.hue` and `rainbow`, six colors that look about equally bright, because a flash could harm people
+  with epilepsy. Covers come from the media session and stay in memory. A browser first shows the one of the song
+  before (`media.LOOKS`). Tests share one main window per process: Windows sometimes fails to load Tk a second
+  time.
+- **A window that stands still** (`stage.keep_awake`): Tk on Windows looks whether a message is there and then waits
+  for it. When it has gone in between, all of Tk's timers wait until the next message, which took 40 s and more on
+  a PC where nobody moved the mouse, while the music played on. A Windows timer that sends a message four times a
+  second ends that: 0.3 s at most when Tk was put into that state on purpose, for good without it.
 - **The log on sound** (`devices.Watch`, since a0.25): dropouts, music lost on the way in, a device that stops
   calling, and a line per hour and at the end. The callbacks only count; the feed thread writes. A log without
   "Segue closed" at the end means that Segue was ended from outside or crashed.

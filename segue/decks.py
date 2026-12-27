@@ -10,9 +10,10 @@ R, PLATTER, LABEL = 128, 137, 60      # radii of a record, of what it lies on, a
 AT = ((186, 188), (574, 188))         # the middle of each deck
 FRAMES = 72                           # pictures of a label per turn
 SPEED = 200.0                         # degrees per second: 33 1/3 turns per minute
-LEVELS = 16                           # steps of the glow
+GLOW = 0.5                            # how strong the glow is
+COLORS = 6                            # of the glow, one per beat: red, yellow, green, cyan, blue, magenta
 INK = np.array([0x13, 0x14, 0x18], np.float32)
-TINTS = ((255, 90, 110), (92, 128, 255))  # of songs without a cover, left and right
+TINTS = ((255, 90, 110), (92, 128, 255))  # of labels without a cover, left and right
 
 
 class Decks:
@@ -54,11 +55,11 @@ class Decks:
         return "UP NEXT" if not self.mixing else "FADING OUT" if self.leaving else "MIXING IN"
 
 
-def beat_glow(since, step):
-    """How bright the glow is some seconds after a beat, 0 to 1. step: seconds from beat to beat."""
-    if since is None:
-        return 0.45
-    return 0.22 + 0.78 * float(np.exp(-since / min(0.2, 0.42 * step)))
+def hue(beats):
+    """Where the glow is on the color circle after so many beats: one color further with each. The fade starts on
+    the beat, slows down, and is over when the next one comes."""
+    whole = np.floor(beats)
+    return float(whole + 1 - (1 - (beats - whole)) ** 2) / COLORS
 
 
 # --- pictures ------------------------------------------------------------------------------------
@@ -124,9 +125,8 @@ def table(records=(True, True)):
     return x
 
 
-def light(colors):
-    """What the glow adds to every pixel at full strength: from the edges of the window, and around both
-    records, in the color of each song on its side."""
+def light():
+    """How much of the glow every pixel gets, 0 to 1: from the edges of the window, and around both records."""
     y, x = np.mgrid[0:H, 0:W].astype(np.float32)
     dark = 1.0                                # how little arrives from the four edges, without seams in the corners
     for far in (x, W - 1 - x, y, H - 1 - y):
@@ -137,34 +137,39 @@ def light(colors):
         much = much + 0.62 * np.exp(-np.maximum(0, r - PLATTER) / 34) * _inside(r - PLATTER)
     for cx, cy in AT:
         much = much * (1 - 0.86 * _inside(PLATTER - _grid(W, H, cx, cy)[2]))
-    side = np.clip((x / W - 0.3) / 0.4, 0, 1)
-    side = (side * side * (3 - 2 * side))[..., None]
-    left, right = (np.asarray(c, np.float32) for c in colors)
-    return (left * (1 - side) + right * side) * np.minimum(much, 1)[..., None]
+    return np.minimum(much, 1)[..., None]
 
 
 _NOISE = np.random.default_rng(1).uniform(-0.5, 0.5, (H, W, 1)).astype(np.float32)
 
 
-def backdrop(base, glow=None, level=0.0):
-    """A whole window, as bytes. The noise hides the steps between dark shades."""
-    x = base if glow is None or not level else base + glow * (level * (1 - base / 400))
-    return np.clip(x + _NOISE + 0.5, 0, 255).astype(np.uint8)
+def backdrop(base):
+    """A whole window without the glow, as bytes. The noise hides the steps between dark shades."""
+    return np.clip(base + _NOISE + 0.5, 0, 255).astype(np.uint8)
 
 
-def tint(cover, default):
-    """The color of a song's glow: the liveliest one of its cover, bright enough to light a dark window."""
-    if cover is None:
-        return default
-    x = cover[::6, ::6].reshape(-1, 3).astype(np.float32)
-    high, low = x.max(1), x.min(1)
-    lively = (high - low) * (0.3 + high / 255)
-    if np.percentile(lively, 90) < 28:
-        return 214, 218, 235                  # black and white
-    pick = lively >= np.percentile(lively, 82)
-    c = np.average(x[pick], 0, lively[pick])
-    c = (c - 0.75 * c.min()) / max(1.0, (c - 0.75 * c.min()).max())
-    return tuple(int(v) for v in 70 + 185 * c)
+def rainbow(hue):
+    """The color of a place on the color circle (1 = once around). Blue is made brighter and green darker, which
+    look alike to the eye then: a change of color must not look like a flash."""
+    c = 128 + 127 * np.cos(2 * np.pi * (np.asarray(hue, np.float32)[..., None] - np.array([0, 1, 2]) / 3))
+    return c * (130 / (c @ (0.3, 0.59, 0.11))[..., None]) ** 0.8
+
+
+class Glow:
+    """The window during a mix. Its colors flow, so each picture is worked out when it is needed (2 ms)."""
+
+    def __init__(self):
+        base = table((True, True))
+        self.much = (light() * (1 - base / 400)).astype(np.float32)
+        self.base = (base + _NOISE + 0.5).astype(np.float32)
+        self.x = np.zeros_like(self.base)
+        self.across = np.linspace(0, -1 / COLORS, W)     # a color arrives at the right edge a beat after the left one
+
+    def picture(self, hue, level):
+        color = (level * rainbow(hue + self.across)).astype(np.float32)
+        np.multiply(self.much, color, out=self.x)
+        np.add(self.x, self.base, out=self.x)
+        return np.clip(self.x, 0, 255, out=self.x).astype(np.uint8)
 
 
 def plain_label(seed, color):

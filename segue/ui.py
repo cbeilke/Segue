@@ -15,7 +15,7 @@ from .mixer import EFFECTS
 from .media import Follower, MediaSession, name_of
 from .decks import H, W
 from .settings import Settings
-from .stage import Stage, Words
+from .stage import Stage, Words, keep_awake
 
 log = logging.getLogger("segue")
 BG, PANEL, TEXT, DIM, ACCENT, WARN = "#16171b", "#25272e", "#f2f2f4", "#a3a6b1", "#ff5a6e", "#ffb454"
@@ -67,6 +67,7 @@ class App:
             self._load_models()
         else:
             self.start()
+        keep_awake()
         self._refresh()
         self._animate()
 
@@ -447,7 +448,7 @@ class App:
         ttk.Checkbutton(f, text="Press play again if the music pauses while I am away",
                         variable=values["keep"]).pack(anchor="w", pady=(4, 0))
         values["glow"] = tk.BooleanVar(value=self.cfg.glow)
-        ttk.Checkbutton(f, text="Glow to the beat while songs are mixed",
+        ttk.Checkbutton(f, text="Glow while songs are mixed, with a new color on every beat",
                         variable=values["glow"]).pack(anchor="w", pady=(4, 0))
         ttk.Label(f, text="Effects Segue may use").pack(anchor="w", pady=(5, 2))
         grid = ttk.Frame(f)

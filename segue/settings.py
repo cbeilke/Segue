@@ -16,7 +16,7 @@ class Settings:
     stems: bool = True
     edm: bool = False     # look for drop to drop mixes without being asked
     keep: bool = True     # press play again when the music pauses by itself while nobody is at the PC
-    glow: bool = True     # the window glows to the beat of a mix
+    glow: bool = True     # the window glows while songs are mixed
     off: list = field(default_factory=list)  # effects that are switched off; new ones start on
 
     @classmethod

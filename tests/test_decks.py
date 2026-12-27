@@ -1,5 +1,8 @@
 """The window of a1.00: which record lies where, covers, the glow on the beat, and what a click does."""
 import asyncio
+import pathlib
+import subprocess
+import sys
 import time
 import tkinter as tk
 from types import SimpleNamespace
@@ -46,10 +49,11 @@ def test_songs_that_are_not_mixed_change_decks_as_well():
     assert d.show(None) == [0] and d.songs == [None, None] and not d.turns(0)
 
 
-def test_glow_is_brightest_on_the_beat():
-    g = [decks.beat_glow(t, 0.5) for t in np.arange(0, 0.5, 0.05)]
-    assert g[0] == 1 and (np.diff(g) < 0).all() and g[-1] < 0.4
-    assert 0.2 < decks.beat_glow(None, 0.5) < 0.6               # steady where there is no beat
+def test_glow_takes_on_a_new_color_with_each_beat():
+    h = np.array([decks.hue(b) for b in np.arange(-1, 13, 0.05)]) * decks.COLORS
+    assert (np.diff(h) > 0).all() and np.allclose([decks.hue(k) * decks.COLORS for k in range(12)], range(12))
+    assert np.diff(h).max() < 0.1                               # it fades all the way, without a step
+    assert decks.hue(3.25) * decks.COLORS > 3.4                 # and moves off on the beat
 
 
 # --- pictures --------------------------------------------------------------------------------------
@@ -66,14 +70,13 @@ def test_a_cover_is_cut_to_its_middle_and_keeps_its_colors():
     assert covers.decode(b"no picture") is None and covers.decode(b"") is None
 
 
-def test_glow_takes_the_color_of_the_cover():
-    x = np.full((96, 96, 3), 30, np.uint8)
-    x[20:60, 20:60] = 20, 40, 200
-    r, g, b = decks.tint(x, None)
-    assert b > 240 and b > r + 80
-    grey = decks.tint(np.repeat(np.arange(96, dtype=np.uint8)[:, None, None] * 2, 3, 2).repeat(96, 1), None)
-    assert min(grey) > 200                                      # black and white glows white
-    assert decks.tint(None, (1, 2, 3)) == (1, 2, 3)
+def test_colors_of_the_glow_are_all_about_as_bright():
+    c = decks.rainbow(np.arange(0, 1, 1 / 48))
+    bright = c @ (0.3, 0.59, 0.11)
+    assert bright.max() < 1.3 * bright.min() and c.min() >= 0 and (c * decks.GLOW).max() < 200
+    assert np.allclose(decks.rainbow(0), decks.rainbow(1)) and np.abs(np.diff(c, axis=0)).max() < 40
+    each = decks.rainbow(np.arange(decks.COLORS) / decks.COLORS)
+    assert min(np.abs(each[i] - each[i - 1]).max() for i in range(decks.COLORS)) > 100      # clearly another color
 
 
 def test_label_turns_and_the_needle_moves_inwards():
@@ -94,13 +97,15 @@ def test_label_turns_and_the_needle_moves_inwards():
 
 
 def test_glow_leaves_the_records_dark():
-    more = decks.light(((255, 0, 0), (0, 0, 255)))
-    (x, y), (x2, _) = decks.AT
-    edge = more[decks.H // 2, 2], more[decks.H // 2, -3]
-    assert edge[0][0] > 90 > edge[0][2] and edge[1][2] > 90 > edge[1][0]     # each side in its own color
+    (x, y), _ = decks.AT
+    g, plain = decks.Glow(), decks.backdrop(decks.table()).astype(int)
+    assert np.array_equal(g.picture(0.3, 0), plain)             # it starts from the ordinary window
+    more = g.picture(0, 1) - plain
     assert more[y, x + 90].max() < 40 and more[y - decks.PLATTER - 4, x].max() > 100
-    plain = decks.table()
-    assert np.array_equal(decks.backdrop(plain, more, 0), decks.backdrop(plain))
+    at = decks.H // 2
+    assert more[at, 2].argmax() == 0 and more[at, -3].argmin() == 1            # red on the left, magenta on the right
+    later = g.picture(1 / decks.COLORS, 1) - plain
+    assert later[at, 2].argmin() == 2 and later[at, -3].argmax() == 0          # a beat later yellow, and red there
 
 
 # --- beats of a mix --------------------------------------------------------------------------------
@@ -272,15 +277,17 @@ def test_records_turn_and_the_window_glows_during_a_mix(show, monkeypatch):
     move(s, monkeypatch, 6)
     assert s.speed == [decks.SPEED, 0] and s.titles[0]["text"] == "Aaa" and s.roles[1]["text"] == "UP NEXT"
     assert not s.lit and s.fader < 0.01 and s.reach[0] < decks.needle(0.4) and s.reach[1] == decks.needle(None)
-    levels = []
-    for k in range(60):                                         # 3 s of it
+    hues, shown = [], []
+    monkeypatch.setattr(decks.Glow, "picture", lambda self, hue, level: (shown.append(level), pic)[1])
+    pic = np.zeros((decks.H, decks.W, 3), np.uint8)
+    for k in range(120):                                        # 6 s of it
         s.show(A, B, m, int(k * 0.05 * SR), True, 0.9)
         assert move(s, monkeypatch, 0.05) == stage.FAST
-        levels.append(s.level)
-    assert s.speed == [decks.SPEED] * 2 and s.lit == 1 and 0.05 < s.fader < 0.2
-    late = np.array(levels[-25:])
-    assert late.max() >= 12 and late.min() <= 6                 # it pulses
-    assert ((late[1:] - late[:-1]) > 4).sum() == 2              # twice in a second at 120 BPM
+        hues.append(s.hue * decks.COLORS)
+    assert s.speed == [decks.SPEED] * 2 and s.lit == 1 and 0.2 < s.fader < 0.35
+    assert shown[-1] == decks.GLOW and np.ptp(shown[-20:]) == 0 and (np.diff(shown) >= 0).all()   # it does not pulse
+    late = np.array(hues[80:])
+    assert late[-1] - late[0] == pytest.approx(39 * 0.05 * 2, abs=0.35)         # two colors a second at 120 BPM
     s.show(B, C, m, 15 * SR, True, 0.1)
     assert s.titles[0]["text"] == "Aaa" and s.roles[0]["text"] == "FADING OUT"
     s.show(B, C, None, 0, True, 0.1)
@@ -297,25 +304,30 @@ def test_glow_can_be_switched_off_and_makes_way_for_a_game(show, monkeypatch):
     assert move(show, monkeypatch, 3) == stage.SLOW and not show.lit
 
 
-@pytest.mark.parametrize("bpm", [70, 128, 174, 180, 240, 300])
-def test_never_more_than_three_flashes_a_second(show, bpm):
+@pytest.mark.parametrize("bpm", [70, 128, 174, 240])
+def test_one_color_per_beat_at_any_tempo(show, bpm):
     m = splice(bpm)
-    show.going, flashes = False, 0
-    before = 9.0
-    for t in np.arange(2, 12, 0.01):
-        show.mix = m.beats, t * SR, 0.0, len(m.audio)
-        since, step = show.beat(0.0)
-        flashes += since < before
-        before = since
-        assert step >= 1 / 3
-    assert flashes <= 30 and flashes > 9
+    show.going = False
+    for k in (0, 1, 7, len(m.beats) - 1):
+        for part in (0, 0.5, 0.9):
+            show.mix = m.beats, m.beats[k] + part * 60 / bpm * SR, 0.0, len(m.audio)
+            assert show.beat(0.0) == pytest.approx(k + part, abs=1e-3)
 
 
-def test_glow_is_steady_without_a_beat(show):
-    show.mix = (), 5 * SR, 0.0, 9 * SR
-    assert show.beat(0.0)[0] is None
-    show.mix = np.array([0, 0.5, 1.0]) * SR, 5 * SR, 0.0, 9 * SR
-    assert show.beat(0.0)[0] is None                            # the last beat is long over
+def test_colors_follow_a_mix_that_changes_its_tempo(show):
+    beats = np.cumsum(np.linspace(0.5, 0.4, 40)) * SR           # from 120 to 150 BPM
+    show.going = True
+    show.mix = beats, 0, 10.0, 20 * SR
+    assert [round(show.beat(10.0 + b / SR), 3) for b in beats[::6]] == list(range(0, 40, 6))
+
+
+@pytest.mark.parametrize("beats", [(), (0, 0.5, 1.0), (0, 0.5, 1.0, 1.04, 1.6, 2.2, 9.0, 9.5)])
+def test_colors_go_on_where_there_is_no_beat(show, beats):
+    show.going, way = False, []
+    for t in np.arange(0, 12, 0.05):
+        show.mix = np.array(beats) * SR, t * SR, 0.0, 12 * SR
+        way.append(show.beat(0.0))
+    assert np.isfinite(way).all() and (np.diff(way) > 0).all() and way[-1] > 7
 
 
 def click(s, x, y, to=None):
@@ -372,8 +384,8 @@ def test_pictures_of_songs_that_are_gone_are_forgotten(show, monkeypatch):
     for a, b in zip(songs, songs[1:]):
         show.show(a, b, going=True)
         move(show, monkeypatch, 4, 0.1)
-    kept = [n for n in show.pictures if n[0] in ("label", "glow")]
-    assert len(kept) <= 3 and len(show.pictures[show._name(0)]) == decks.FRAMES
+    kept = [n for n in show.pictures if n[0] == "label"]
+    assert len(kept) == 2 and len(show.pictures[show._name(0)]) == decks.FRAMES
 
 
 def test_long_titles_stay_clear_of_the_crossfader(show):
@@ -480,6 +492,39 @@ def test_a_picture_that_fails_does_not_stop_the_window(window, monkeypatch):
     monkeypatch.setattr(window.stage, "tick", lambda: 1 / 0)
     window._animate()
     assert time.monotonic() > 0 and window.root.winfo_exists()
+
+
+STALL = """
+import ctypes, os, sys, threading, time, tkinter as tk
+from ctypes import wintypes
+from segue import stage
+r = tk.Tk()
+r.withdraw()
+ticks, worst, last = [0], [0.0], [time.monotonic()]
+def tick():
+    now = time.monotonic()
+    worst[0], last[0], ticks[0] = max(worst[0], now - last[0]), now, ticks[0] + 1
+    if ticks[0] % 50 == 0:       # what Tk does when a message has gone before it fetched it
+        ctypes.windll.user32.GetMessageW(ctypes.byref(wintypes.MSG()), None, 0, 0)
+    r.after(10, tick)
+def report():
+    time.sleep(5)
+    print(ticks[0], round(max(worst[0], time.monotonic() - last[0]), 2), flush=True)
+    os._exit(0)
+if sys.argv[1] == "awake":
+    stage.keep_awake()
+tick()
+threading.Thread(target=report, daemon=True).start()
+r.mainloop()
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a flaw of Tk on Windows")
+def test_window_does_not_stand_still_when_nobody_moves_the_mouse():
+    root = pathlib.Path(decks.__file__).parents[1]
+    p = subprocess.run([sys.executable, "-c", STALL, "awake"], cwd=root, capture_output=True, text=True, timeout=60)
+    ticks, worst = map(float, p.stdout.split())
+    assert ticks > 100 and worst < 1.5, p.stderr                # it would stand still for good otherwise
 
 
 def test_glow_is_a_setting():
