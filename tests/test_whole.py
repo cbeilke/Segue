@@ -264,6 +264,32 @@ def test_recording_ends_when_memory_runs_low(monkeypatch):
     assert whole.memory_left() is None or whole.memory_left() > 0
 
 
+def test_recording_has_room_for_a_night(monkeypatch):
+    assert 11.5 * 3600 * SR < Record().cap <= 8e9 / 4
+    monkeypatch.setattr(whole, "ROOM", 100 * SR * 4)
+    s = Whole([song(120, bars=60)])
+    s.record(69 * SR)
+    assert s.e.state == "recording"
+    s.record(72 * SR)
+    assert s.e.state != "recording" and s.stopped               # full: the mix starts by itself
+
+
+def test_mix_is_the_same_after_many_hours():
+    made, out = [edm(bpm, times=2, seed=i, root=45) for i, bpm in enumerate((128, 126))], []
+    for hours in (0, 12.4):
+        s = Whole(made, edm=True)
+        s.e.tl.first = int(hours * 3600 * SR) // Record.BLOCK
+        s.e.tl.head = at = s.e.tl.first * Record.BLOCK
+        s.e.tl.cap += at
+        s.step()
+        s.e.tracks[0].start = at
+        s.record().e.play_mix()
+        out.append((s.mix(), s.e.tracks[-1].how, s.e.tl.head))
+    assert out[0][2] < 2 ** 31 < out[1][2]                      # more samples than 32 bits can count
+    assert out[0][1] == out[1][1] and len(out[0][0]) == len(out[1][0])
+    assert np.abs(out[0][0] - out[1][0]).max() < 1e-3
+
+
 def test_pause_of_the_player_keeps_the_recording():
     s = Whole([song(120, bars=40)])
     s.record(30 * SR)

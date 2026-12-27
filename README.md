@@ -1,4 +1,4 @@
-# Segue a1.00 (alpha 28)
+# Segue a1.01 (alpha 29)
 
 ## The two-minute pitch
 
@@ -42,7 +42,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a1.00-Setup.exe** from
+1. Download **Segue-a1.01-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -63,7 +63,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
   *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.00-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.01-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -78,7 +78,7 @@ The window shows two decks. The record of the song you hear turns, with its cove
 inwards as the song goes on. The next song waits on the other deck. It starts to turn when the mix begins, and
 until the mix is over the window glows and fades to another color with every beat. Then the song after that takes the
 place of the old one. Click the record that turns to pause. Click the one that waits, or push the crossfader over
-to it, for *Mix to next*. The bottom line says what the thing under the mouse does.
+to it, for *Mix to next*. While paused, a click on either record plays. The bottom line says what the thing under the mouse does.
 
 Segue follows whichever app plays into the cable, so there is nothing to choose:
 - **Apple Music, Spotify and the YouTube Music desktop app** each have their own output device.
@@ -100,12 +100,12 @@ Segue follows whichever app plays into the cable, so there is nothing to choose:
 - **EDM mode** is a switch to turn on while you listen to dance music. Segue then mixes drop to drop by
   itself, whenever both songs have a drop and there is enough head start. You hear at least one full
   drop of each song first. Songs without a drop are mixed the ordinary way.
-- **Listen first** records your playlist in silence, for as long as you like, and then plays a mix of it.
+- **Listen first** records your playlist in silence, for up to eleven and a half hours, and then plays a mix of it.
   Because Segue knows every song by then, no drop comes too late, and it picks the drops that go together
   best. The mix starts when the playlist ends or when you press *Play the mix*. With EDM mode off, the
   songs are played whole, except where two of them clearly suit a drop to drop mix: strong drops in both,
   chords and rhythms that fit, tempos within 10%, and most of both songs still to be heard. An hour takes about 0.7 GB
-  of memory. Nothing is written to disk, and closing Segue forgets it.
+  of memory, and a recording takes 8 GB at most. Nothing is written to disk, and closing Segue forgets it.
   Shortly before the mix ends, Segue starts your music app again and listens ahead, so that the last song
   is mixed into whatever plays next. A song that was cut off by *Play the mix* goes on where it stopped.
 
@@ -172,7 +172,8 @@ again. When there is no time to split two songs, Segue still uses the effects, o
 
 - **Head start**: 45 to 240 seconds. Slower PCs need more to split songs in time.
 - **Transition length**: a slider from Short (about 8 seconds) through Medium (24) to Long (40). Long
-  works best with a head start of 90 seconds or more.
+  works best with a head start of 90 seconds or more. *Random* beside it gives every mix a length of its own,
+  anywhere from Short to Long.
 - **Split songs into parts**: uses the Demucs model, an 84 MB download the first time Segue opens.
 - **Press play again if the music pauses while I am away**: some music services pause after hours without
   anyone at the PC. If nobody has used the mouse or keyboard for five minutes, Segue asks the app to go on, up
@@ -186,6 +187,13 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a1.01**: *Listen first* can record all night: up to 8 GB of memory, which is about eleven and a half hours.
+  Before, the mix started by itself after four hours. *Random* beside the length slider gives every mix a length
+  of its own. Where the last bars of a song are repeated, its voice no longer stops dead: it sings to the end
+  when there is enough head start, and rings out in an echo when there is not. A piano or another held melody that
+  plays on under a loud new song is cleaner. While paused, a click on either record plays, and the crossfader has
+  to be pushed over, so neither skips a song by accident. Half-time, Loop build and Scratch are chosen a little
+  differently, going by mixes that were praised.
 - **a1.00**: a new window with two turning records, the song that plays and the one up next, with their covers. While
   they are mixed, the window glows and changes its color with the beat. The records and the crossfader can be used with the mouse.
   *Listen first* no longer ends a recording when the PC is short of memory for a moment only.

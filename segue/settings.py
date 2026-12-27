@@ -13,6 +13,7 @@ class Settings:
     speakers: str = ""
     lead: int = 60        # seconds of head start
     max_blend: int = 24   # longest overlap in seconds, 8 (short) to 40 (long)
+    random_length: bool = False  # every mix gets a length of its own by chance instead
     stems: bool = True
     edm: bool = False     # look for drop to drop mixes without being asked
     keep: bool = True     # press play again when the music pauses by itself while nobody is at the PC

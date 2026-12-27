@@ -47,16 +47,16 @@ SUITS = {
     "swap": (0.56, dict(alike=0.35, busy=0.3, fit=0.1, clash=-0.5, far=-0.1)),  # two beats of one kind
     "chop": (0.75, dict(busy=0.35, alike=-0.25, sings=-0.2, soft=-0.25, clash=-0.5, hit=0.3)),
     "echo": (0.50, dict(soft=0.35, clash=0.3, fit=-0.15, entry=0.1)),          # the new song is quieter
-    "build": (0.45, dict(grow=0.35, lift=0.2, tune=-0.15, hit=0.3)),           # it is about to get bigger
+    "build": (0.38, dict(grow=0.35, lift=0.2, tune=-0.15, sings=0.1, hit=0.3)),  # it is about to get bigger
     "riser": (0.37, dict(lift=0.35, entry=0.2, grow=0.1, hit=0.3)),            # its beat comes in with force
     "spin": (0.63, dict(far=0.35, fit=-0.25, alike=-0.1, soft=-0.2, hit=0.3)),  # they have little in common
     "dive": (0.64, dict(tune=0.25, fit=0.2, busy=-0.2, soft=0.1, hit=-0.1)),   # a melody to sink away under
     "jet": (0.63, dict(alike=0.2, tune=0.2, busy=0.1, fit=0.1, hit=-0.1, clash=-0.3)),  # no moment to work towards
     "gate": (0.58, dict(lift=0.25, entry=0.2, sings=-0.15, alike=-0.1, hit=0.3)),
-    "half": (0.41, dict(far=0.35, grow=0.15, soft=-0.2, hit=0.3)),              # hides a change of tempo
+    "half": (0.32, dict(far=0.45, grow=0.15, soft=-0.2, hit=0.3)),              # hides a change of tempo
     "breakdown": (0.26, dict(tune=0.25, lift=0.25, entry=0.15, sings=0.1, busy=-0.2, hit=0.3)),  # melodies fill the gap
     "phone": (0.57, dict(entry=0.25, lift=0.15, clash=0.1, fit=-0.15, sings=-0.2, hit=0.3)),
-    "scratch": (0.55, dict(busy=0.3, entry=0.2, alike=-0.15, fit=-0.1, sings=-0.15, hit=0.3))}
+    "scratch": (0.35, dict(busy=0.3, entry=0.2, alike=-0.15, fit=-0.1, sings=0.1, hit=0.3))}
 # These keep the new song back until its beat hits, unless its chords can be heard under the old song.
 LOW_START = 15     # decibels below its own level at which a new song starts to climb in
 WAITING = ("echo", "build", "riser", "spin", "gate", "half", "breakdown", "phone", "scratch")
@@ -127,6 +127,7 @@ class Pair:
     spare: int = 0
     last: int = 0
     floor_gap: int = 0
+    short: bool = False      # the head start is low in itself, and not only for what EDM mode wants
     gain: int = 0
     max_blend: float = 24.0
     time_left: object = lambda s0: 1e9
@@ -224,6 +225,7 @@ def make_transition(timeline, listener, a_end, b_start, earliest, budget, **kw):
     spare      the same when there is no beat of A to loop, so that nothing else makes it longer
     last       the same when the songs would not be mixed at all otherwise
     floor_gap  samples by which the head start is below where it should be; asks for extra loops
+    short      whether it is so low that this comes before letting a voice finish
     gain       samples of head start to win back, if a bar or more of the beat alone can do it
     time_left  seconds until a transition starting at a given sample is needed
     a_stems    (first sample, parts) already separated from the end of A, if there was time
@@ -832,11 +834,13 @@ class Desk:
         y, edge = np.zeros((self.pre + self.total, 2), np.float32), int(0.008 * SR)
         if np.abs(x).max() < 1e-4:
             return y
+        # where A has no drums and its melody is looped, the low notes are held too: a piano's left hand
+        held = name == "other" or name == "bass" and self.bed and "other" in self.lay.parts
         for first, last, k in spans:
             piece = fx.render(x, source(np.arange(k, k + last - first + 1)),
                               beats[first:last + 1],
                               None if name == "drums" else glide[first:last + 1],
-                              name == "other", 0.004 if name == "drums" else 0.012)
+                              held, 0.004 if name == "drums" else 0.012)
             at = int(round(beats[first]))
             if first:
                 piece[:edge] *= np.linspace(0, 1, edge, dtype=np.float32)[:, None]
@@ -1681,12 +1685,19 @@ def _hit(p, kind, ga, gb, d0, may_hold=True):
     pause = int((0.1 if kind == "brake" else 0.03) * SR)
     # how much faster the old record gets: up to the new tempo, if that is within reach
     speed = float(np.clip(_faster(ga, gb), 1.25, 1.42)) if _faster(ga, gb) > 1.05 else 1.3
+    keep = 2 * bar
+
+    def sings(end):
+        """Whether the voice of A goes on up to here. A repeat leaves it out, and so would cut it off."""
+        sa = p.split(end - keep - PAD, end + PAD, 0)[0] if end - keep - PAD >= p.a_lo else None
+        return sa is not None and (sa["vocals"][PAD + keep - int(per_a * SR):PAD + keep] ** 2).mean() > \
+            0.04 * (p.a_audio(end - keep, end) ** 2).mean()
     for end in ends:
         # repeats of A's last two bars
         low = p.floor_gap / SR
-        for hold in (0,) if p.leaving or not may_hold else (3, 2, 1, 0) if low > 15 else (1, 2, 0) if low > 0 \
-                else (0, 1, 2):
-            keep = 2 * bar
+        more = low > 0 and not p.leaving and may_hold and (p.short or kind == "build" or not sings(end))
+        for hold in (0,) if p.leaving or not may_hold else (0, 1, 2) if not more else (3, 2, 1, 0) if low > 15 \
+                else (1, 2, 0):
             s0 = end - keep
             if hold > 1 and hold * keep > LONGEST_LOOP * SR:
                 continue
@@ -1722,7 +1733,18 @@ def _hit(p, kind, ga, gb, d0, may_hold=True):
             out[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
             out = np.concatenate([out, x])
         return out
+
+    def rung(a, at):
+        """The voice is over at this sample, before the rest of the song: its last words ring out in an echo."""
+        two = 2 * int(per_a * SR)
+        edge = np.minimum(1, np.minimum(np.arange(two), np.arange(two)[::-1]) / fade)
+        words = sa["vocals"][PAD + at - two:PAD + at] * edge[:, None].astype(np.float32)
+        a = a.copy()
+        a[at - two:] += 0.8 * fx.echo(words, 0.75 * per_a * SR, len(a) - at + two)
+        return a
     a = join([full] + [band] * hold) if hold else full
+    if sa and hold and kind != "build":
+        a = rung(a, keep)
     last = band if hold else full
     r_len = 0
     if kind == "build":

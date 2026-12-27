@@ -152,3 +152,28 @@ def test_a_sweep_leaves_alone_what_the_open_filter_passes(kind, points, open, bu
         assert np.abs(whole[lo:hi] - x[lo:hi]).max() > 0.02
     # where the two meet, one fades into the other
     assert np.all(np.abs(y - whole) <= np.abs(x - whole) + 1e-4)
+
+
+def test_limiter_does_not_roughen_held_notes():
+    t = np.arange(6 * SR) / SR
+    tone = 0.5 * np.sin(2 * np.pi * 440 * t)
+    bass = 0.9 * np.tanh(6 * np.sin(2 * np.pi * 50 * t)) * (t % 0.5 < 0.3) * (t > 1) * (t < 5)
+    x = np.repeat((tone + bass)[:, None], 2, 1).astype(np.float32)
+    y = fx.limit(x)
+    assert np.abs(y).max() <= 0.9801
+    ok = np.abs(x[:, 0]) > 0.1
+    g = np.interp(np.arange(len(x)), np.flatnonzero(ok), y[ok, 0] / x[ok, 0])   # what it did to the tone
+    k = slice(3 * SR // 2, 3 * SR // 2 + 65536)
+    p = np.abs(np.fft.rfft((tone * g)[k] * np.blackman(65536))) ** 2
+    f = np.fft.rfftfreq(65536, 1 / SR)
+    near = np.abs(f - 440) < 20
+    assert 10 * np.log10(p[~near].sum() / p[near].sum()) < -45                  # it was -33 up to a1.00
+    assert np.array_equal(y[:SR // 2], x[:SR // 2]) and np.array_equal(y[-SR // 2:], x[-SR // 2:])
+
+
+def test_limiter_keeps_the_ends_as_they_are_and_never_clips():
+    x = np.full((2 * SR, 2), 0.5, np.float32)
+    x[SR // 20:-SR // 20] = 1.7                                                 # loud 50 ms from either end
+    y = fx.limit(x)
+    k = SR // 50
+    assert np.abs(y).max() <= 0.9801 and np.array_equal(y[:k], x[:k]) and np.array_equal(y[-k:], x[-k:])

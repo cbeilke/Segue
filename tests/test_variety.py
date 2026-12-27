@@ -50,7 +50,7 @@ def suits(**traits):
     ("half", dict(far=1, grow=1, soft=0, fit=0.6, alike=0.5, lift=0.2, sings=0.3)),  # far apart in tempo
     ("breakdown", dict(tune=1, lift=0.8, sings=1, busy=0, grow=0.2, fit=0.3)),  # melodies that can stand alone
     ("phone", dict(entry=1, lift=0.6, clash=1, fit=0, sings=0, soft=0, tune=0)),    # chords that do not fit
-    ("scratch", dict(busy=0.5, entry=1, alike=0, fit=0, sings=0, lift=0.2, soft=0.5, tune=0))])  # a fresh beat
+    ("scratch", dict(busy=0.9, entry=1, alike=0, fit=0, sings=1, lift=0.2, soft=0.5, tune=0))])  # a fresh beat, and a voice
 def test_each_style_has_songs_that_it_suits_best(style, traits):
     assert suits(**traits) == style
 

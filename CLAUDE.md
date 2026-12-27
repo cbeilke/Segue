@@ -2,8 +2,8 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.00 (alpha 28)**, built on
-2026-12-26. `README.md` describes what it does for the listener.
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.01 (alpha 29)**, built on
+2026-12-27. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
 Music or a way to hear the result. a0.5 was built and tested on Windows 11 with an NVIDIA card.
@@ -29,7 +29,8 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
    dives and a scratch (from a song without vocals into one full of them), and gave the
    first telephone 6 of 10: the new song started loud and was there within one bar. Since a0.25 it climbs from
    15 dB below its level over up to 8 bars (`held(build=…)`), and its beat waits for that. The change has been
-   measured, not heard. The rest have not been judged by ear yet.
+   measured, not heard. The first three half-time changes were all liked (130 to 155, 155 to 128, 128 to 92 BPM). The rest
+   have not been judged by ear yet.
    They were tested on synthetic songs and measured on real ones for levels only. Expect some to need work
    or to go.
 4. **Drop to drop since a0.18**: that a new song's drop must be as strong as the old one's was measured on
@@ -67,7 +68,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 854 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 875 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -100,7 +101,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a1.00 dist/Segue-a1.00-Setup.exe dist/Segue-a1.00-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.00 (alpha 28)"
+    gh release create a1.01 dist/Segue-a1.01-Setup.exe dist/Segue-a1.01-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.01 (alpha 29)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -154,6 +155,22 @@ Ideas that explain most of the code:
 - **Drums on the same spot**: `fx.warp` puts all slices with the same hit in them where the map says (it
   used to be up to 12 ms late), and `drum_lag` lines the drums of B up with those of A once both are
   split, because each grid follows its full mix. Measured on real pairs: 8 to 15 ms apart before, 0 to 5 after.
+- **Random length** (`Engine._length`, since a1.01, asked for by the listener): each change draws its own `max_blend`
+  once, 8 to 48 s cut off at 40, or 24 bars would hardly ever fit. What has to be known before that (how much of
+  the next song to wait for, the reserve) goes by the longest. The log says "length by chance". Style and drops are
+  still chosen by the two songs.
+- **The voice where bars are repeated** (`_hit`: `sings`, `rung`, since a1.01): repeats leave the voice out, so it used
+  to stop dead up to three times two bars before the new song. A listener gave such a wind-up 8 of 10: "the vocals
+  cut out early". Now nothing is repeated under a voice that sings up to the bar line, unless the head start is
+  below 53 s (`short`); EDM mode wants more, but that is no reason. Otherwise the last two beats go into an echo.
+  Loop build is left as it was: one with two such bars repeated, 70 to 135 BPM, got 10 of 10. Measured on synthetic
+  songs, not heard yet.
+- **Held notes** (since a1.01): a listener heard "distortion in the piano towards the end" of a part swap whose old
+  melody was looped, 70 to 65 BPM and two semitones down. Measured on a made-up piano, as what lies between its
+  notes: overlap-add (`warp`) -27 dB, the phase vocoder (`warp_tonal`) -51 dB, so the bass part goes through the
+  vocoder too where a melody is looped (`held` in `_outgoing`). And `fx.limit` followed each beat of a loud bass
+  within 6 ms, -40 dB at worst; at 100 ms it is -54, for 0.3 to 0.9 dB less level in the loudest overlaps. Which of
+  the two the listener heard is not known, because the audio was gone.
 - **Dead rests** (`Desk._ring`): a loop of drums and bass has lost what the other parts played in its
   rests. Where 3% or more of the loop is dead silence (45 dB down, in steps of 50 ms) and the song had
   none, the loop goes through a 2.5 s room at 0.8. Measured on a real dubstep loop: rests at -58 dB before,
@@ -167,7 +184,8 @@ Ideas that explain most of the code:
 - **Listen first** (`Engine.whole`, `whole.py`): an engine of its own, with a `Record` in place of the
   `Timeline`. States: `recording` (silent), `planning`, `playing`. `route` picks the drops for all changes together, `mix_drops` and `_prepare` make
   the mixes. While the mix plays, what the player does is ignored. 16 bits per sample, 0.7 GB per hour,
-  in memory only. A recording ends when less than `KEEP_FREE` has been left for a minute (`Engine._full`). Up to a0.27
+  in memory only, 8 GB at most (`ROOM`, 11.5 hours; up to a1.00 it was four hours, which a listener who wanted to
+  record all night would have met at 4 in the morning). A recording also ends when less than `KEEP_FREE` has been left for a minute (`Engine._full`). Up to a0.27
   a moment was enough: eleven test workers beside a real recording ended it after 31 minutes.
 - **From the mix into live music** (`Engine._go_live`, `_rejoin`, `_join`, since a0.25): when what is left of the
   mix is worth one head start, not counting what planned overlaps still use up, the same engine drops `whole`,
@@ -205,6 +223,12 @@ Ideas that explain most of the code:
   with epilepsy. Covers come from the media session and stay in memory. A browser first shows the one of the song
   before (`media.LOOKS`). Tests share one main window per process: Windows sometimes fails to load Tk a second
   time.
+- **Clicks that were not meant** (since a1.01): a listener pressed play after a pause, and the old song was left early.
+  The log had "moving on" but not why. While paused neither record turns, and a click on the wrong one, or anywhere on
+  the far side of the crossfader, asked for the next song. Now both records play while paused, and the crossfader
+  has to be pushed. The listener had used the Play button, which only plays (clicked in a hidden copy of a1.00): a
+  request made while paused is kept, and Play carries it out. By the log it came in the seconds before. What was
+  hit is not known. The log now says "asked to mix to the next song", by what, and whether that was while paused.
 - **A window that stands still** (`stage.keep_awake`): Tk on Windows looks whether a message is there and then waits
   for it. When it has gone in between, all of Tk's timers wait until the next message, which took 40 s and more on
   a PC where nobody moved the mouse, while the music played on. A Windows timer that sends a message four times a
@@ -272,7 +296,13 @@ Ideas that explain most of the code:
   25%; no style is above that, and all are used. `tests/real_traits.json` keeps the measured traits of those
   pairs (numbers only) so that a test can check this. After adding a trait or style, fit them again,
   also with `hit` at 0: *Listen first* has that in 4 of 10 overlaps, which gave flangers four of the first ten
-  changes of a playlist up to a0.23. It is
+  changes of a playlist up to a0.23. In a1.01 three were moved by what the listener praised: half-time goes more by the
+  tempo gap (all three liked ones crossed 19% or more), a scratch now likes a new song that sings ("from no vocals to a
+  vocal heavy track" was perfect, and singing used to count against it), and so does a loop build a little. Start
+  values were refitted so that each style keeps its share: 6 of 196 real pairs change style. Of 20 praised overlaps
+  none loses its style by what the log tells, four could, depending on how much the new song sings. Praised part
+  swaps (nine) had tempo gaps of all sizes, so nothing was changed there, though the listener calls it the
+  favorite: no style gets a bonus for being liked. It is
   not a trained model. The log says what came close (`Splice.note`). In `_change`, loop builds count for more when head start is short: they
   win the most back. Wash and backspin are scored from `LEVEL` in the same way (`_driven`: drums against
   the rest in A's last 12 s; `quiet`: a new song that starts too softly for a dead stop). The listener

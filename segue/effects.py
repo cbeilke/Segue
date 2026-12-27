@@ -395,6 +395,13 @@ def limit(x, ceiling=0.98):
     peak = np.abs(x).max(1)
     if not len(x) or peak.max() <= ceiling:
         return x
-    w = int(0.006 * SR)
-    g = minimum_filter1d(np.minimum(1, ceiling / np.maximum(peak, 1e-9)), 2 * w + 1)
-    return x * uniform_filter1d(g, 2 * w + 1)[:, None].astype(np.float32)
+    need = np.minimum(1, ceiling / np.maximum(peak.astype(np.float64), 1e-9))
+
+    def gain(seconds):
+        w = 2 * int(seconds * SR) + 1
+        return uniform_filter1d(minimum_filter1d(need, w), w)
+    # A gain that follows every beat of a loud bass roughens held notes, so it moves slowly. Only at both
+    # ends it is quick, because there the sound has to meet the recording.
+    quick, at = gain(0.006), np.arange(len(x))
+    g = quick + (gain(0.1) - quick) * np.clip(np.minimum(at, at[::-1]) / (0.2 * SR) - 0.1, 0, 1)
+    return x * g[:, None].astype(np.float32)

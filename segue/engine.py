@@ -8,6 +8,7 @@ devices, so it can be driven by the real app or by a simulation.
 """
 from dataclasses import dataclass, field
 import logging
+import random
 import threading
 import time
 
@@ -35,6 +36,7 @@ DROP_LATE = 18  # when the drop is this near and the next song has none yet, it 
                 # is left of the head start after the mix would be too little for the next change
 CUT = 30      # seconds of head start above which moving on cuts the old song short. Below, its end is
               # near anyway, and is needed to win head start back
+LENGTHS = 8, 40  # seconds that a mix may last at most, from one end of the slider to the other
 ENDED = 20    # seconds of silence after the last song before a recorded mix starts by itself
 LOOK = 3      # changes of a recorded mix that are kept ready
 BRIEF = 20    # a track shorter than this, in seconds, is an interlude or was skipped
@@ -66,6 +68,7 @@ class Track:
     entry: int = 0       # sample at which a recorded mix enters it
     number: int = 0      # its place in a recorded mix
     end: int = 0         # sample at which it ends, going by the player's clock; 0 if that is not known
+    length: float = 0.0  # seconds that the mix into it may last, when that is left to chance
 
     @property
     def key(self):
@@ -113,10 +116,12 @@ class Status:
 
 class Engine:
     def __init__(self, listener, lead=60.0, max_blend=24.0, on_need_next=lambda: None,
-                 on_filled=lambda: None, effects=tuple(EFFECTS), edm=False, whole=False, on_live=None):
+                 on_filled=lambda: None, effects=tuple(EFFECTS), edm=False, whole=False, on_live=None,
+                 random_length=False):
         self.listener = listener
         self.target = int(lead * SR)
         self.max_blend = max_blend
+        self.random_length = random_length
         self.effects = effects
         self.on_need_next = on_need_next
         self.on_filled = on_filled
@@ -807,7 +812,7 @@ class Engine:
             t = next((t for t in self.tracks if t.state == "located"), None)
             if t is None or t.stems is not None or self._cuts():
                 return
-            seconds = self.max_blend + 4
+            seconds = self._longest() + 4
             wait = B_SHORT - (self.tl.head - t.start) / SR
             if seconds / max(self.listener.stem_speed, 1e-3) > wait - 1:
                 return
@@ -895,8 +900,8 @@ class Engine:
         s = make_transition(
             self.tl, self.listener, t.prev_end, t.start, earliest, budget, gain=int(gain),
             spare=int(spare), last=int(last * SR),
-            floor_gap=int(max(0, full - lead)),
-            max_blend=self.max_blend,
+            floor_gap=int(max(0, full - lead)), short=lead < low + 8 * SR,
+            max_blend=self._length(t),
             time_left=lambda s0: (s0 - self._position()) / SR - 1,
             a_stems=t.stems, effects=self.effects, leaving=leaving,
             a_start=prev.start)
@@ -915,7 +920,21 @@ class Engine:
         self.took = max(took, 0.7 * self.took)
         log.info("%s -> %s: %s (lead %.1f s, took %.1f s%s%s)", prev.title, t.title, t.how,
                  lead / SR, took, ", moving on" if leaving else "",
-                 f", {s.note}" if s and s.note else "")
+                 (f", {s.note}" if s and s.note else "") +
+                 (f", length by chance: up to {t.length:.0f} s" if t.length else ""))
+
+    def _longest(self):
+        """Seconds that any mix may last, for what has to be known before one is planned."""
+        return LENGTHS[1] if self.random_length else self.max_blend
+
+    def _length(self, t):
+        """Seconds that the mix into this song may last. By chance it is drawn once, and goes a little past
+        the longest: only whole phrases fit, so 24 bars would hardly ever come up otherwise."""
+        if not self.random_length:
+            t.length = 0.0
+            return self.max_blend
+        t.length = t.length or min(LENGTHS[1], random.uniform(LENGTHS[0], 1.2 * LENGTHS[1]))
+        return t.length
 
     def _reserve(self):
         """Head start that is kept. Long overlaps need more, to hear enough of the next song. EDM mode
@@ -925,16 +944,16 @@ class Engine:
         if self.edm:
             return self.target
         return int(min(self.target, max(LOW * SR, min(self.target - 12 * SR,
-                                                     (self.max_blend + 28) * SR))))
+                                                     (self._longest() + 28) * SR))))
 
     def _window(self):
         """Seconds of the next song to wait for, and how close the change may come meanwhile."""
         if self._cuts():
             return B_LEAVE, 22
         if self.listener.stem_model is None:
-            return B_WINDOW, self.max_blend + 12
+            return B_WINDOW, self._longest() + 12
         lead = self.target if self.state in ("waiting", "buffering") else self.lead
-        return min(max(B_WINDOW, self.max_blend + 6), max(B_WINDOW, lead / SR - 30)), 22
+        return min(max(B_WINDOW, self._longest() + 6), max(B_WINDOW, lead / SR - 30)), 22
 
     def _cuts(self):
         """Whether the listener has asked to move on, and there is enough head start to do it at once."""

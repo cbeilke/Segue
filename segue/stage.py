@@ -100,7 +100,7 @@ class Stage:
         self.decks = D.Decks()
         self.painter = painter or Painter()
         self.pictures = {}                 # name: [PhotoImage, ...], filled bit by bit
-        self.going = False
+        self.going = self.paused = False
         self.angle, self.speed = [0.0, 0.0], [0.0, 0.0]
         self.reach = [D.needle(None)] * 2  # of the needles
         self.through = None
@@ -116,6 +116,7 @@ class Stage:
         self.covers = [None, None]
         self.over = None
         self.down = None                   # (deck, when) the mouse was pressed on a record
+        self.gripped = None                # (x, when) it was pressed on the crossfader
         self.woken = -1.0                  # when the window last came to the front
         c = canvas
         self.back = c.create_image(0, 0, anchor="nw")
@@ -169,7 +170,7 @@ class Stage:
     def show(self, now=None, coming=None, mixing=None, into=0, going=False, through=None, role=""):
         """mixing: the Splice that is heard, `into` samples of it so far. role: what to call the song that is
         heard instead of "playing"."""
-        self.going, self.through = going, through
+        self.going, self.through, self.paused = going, through, role == "PAUSED"
         for i in self.decks.show(now, coming, mixing is not None):
             self.covers[i] = None
             self.angle[i] = 0.0
@@ -337,10 +338,11 @@ class Stage:
         return next((i for i, (a, b) in enumerate(D.AT) if np.hypot(x - a, y - b) <= D.PLATTER), None)
 
     def _can(self, i):
-        """What a click on a deck does."""
+        """What a click on a deck does. While paused neither record turns, so nobody sees which one is the song
+        that plays: both play it, or a click meant for that would leave it early."""
         if i is None or self.decks.songs[i] is None:
             return ""
-        if i == self.decks.live:
+        if i == self.decks.live or self.paused:
             return "Click the record to pause" if self.going else "Click the record to play"
         return "" if self.decks.mixing else "Click the record, or push the crossfader over, to mix it in now"
 
@@ -363,16 +365,17 @@ class Stage:
         return abs(y - FADER[1]) < 20 and abs(x - FADER[0]) < FADER[2] + 14
 
     def _pressed(self, e):
-        if self._on_fader(e.x, e.y) and not self.decks.mixing and self.decks.songs[1 - self.decks.live]:
-            self._dragged(e, True)
+        if self._on_fader(e.x, e.y):
+            if not self.decks.mixing and not self.paused and self.decks.songs[1 - self.decks.live]:
+                self.gripped = e.x, time.monotonic()
             return
         self.down = self._deck_at(e.x, e.y), time.monotonic()
 
     def _woke(self):
         self.woken = time.monotonic()
 
-    def _dragged(self, e, begin=False):
-        if begin or self.held is not None:
+    def _dragged(self, e):
+        if self.gripped and (self.held is not None or abs(e.x - self.gripped[0]) > 8):  # pushed, not just clicked
             self.held = float(np.clip((e.x - FADER[0]) / FADER[2] / 2 + 0.5, 0, 1))
             self.fader = self.held
             self._place_knob()
@@ -381,14 +384,15 @@ class Stage:
         """A click that only brings the window to the front must not pause the music or skip a song: the
         records are what it hits most of the time."""
         down, self.down = self.down, None
+        grip, self.gripped = self.gripped, None
         if self.held is not None:
             over, self.held = abs(self.held - self.decks.live) > 0.6, None
-            if over and not self.decks.mixing:
+            if over and not self.decks.mixing and grip and abs(grip[1] - self.woken) > 0.3:
                 self.on_next()
         elif down and abs(down[1] - self.woken) > 0.3:
             i = self._deck_at(e.x, e.y)
             if i == down[0] and self._can(i):
-                (self.on_play if i == self.decks.live else self.on_next)()
+                (self.on_play if i == self.decks.live or self.paused else self.on_next)()
 
     def close(self):
         self.painter.stop()

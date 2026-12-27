@@ -361,6 +361,36 @@ def test_clicks_on_the_records_and_the_crossfader(show):
     assert len(show.did) == 5                                   # it is being mixed in already
 
 
+def test_while_paused_any_record_plays_and_nothing_moves_on(show):
+    """Neither record turns then, so it is not seen which of them is the one that plays."""
+    (x, y), (x2, _) = decks.AT
+    fx, fy, far = stage.FADER
+    show.show(A, B, going=False, role="PAUSED")
+    click(show, x, y)
+    click(show, x2, y)
+    click(show, fx - far, fy, fx + far)
+    assert show.did == ["play", "play"] and show._can(1) == show._can(0) == "Click the record to play"
+    show.show(A, B, going=True)
+    click(show, x2, y)
+    assert show.did == ["play", "play", "next"]
+
+
+def test_crossfader_has_to_be_pushed_and_not_just_clicked(show, monkeypatch):
+    fx, fy, far = stage.FADER
+    show.show(A, B, going=True)
+    click(show, fx + far, fy)
+    click(show, fx + far, fy, fx + far + 3)                     # a hand that shakes a little
+    assert show.did == []
+    now = [50.0]
+    monkeypatch.setattr(stage.time, "monotonic", lambda: now[0])
+    show._woke()                                                # this click brings the window to the front
+    click(show, fx - far, fy, fx + far)
+    assert show.did == []
+    now[0] += 5
+    click(show, fx - far, fy, fx + far)
+    assert show.did == ["next"]
+
+
 def test_click_that_brings_the_window_to_the_front_does_nothing_else(show, monkeypatch):
     (x, y), (x2, _) = decks.AT
     show.show(A, B, going=True)
@@ -486,6 +516,28 @@ def test_hints_say_what_a_button_does(window):
     b.event_generate("<Leave>")
     a._show()
     assert a.about["text"] == "AI runs on a card"
+
+
+def test_length_of_the_mixes_can_be_left_to_chance(window, monkeypatch):
+    monkeypatch.setattr(ui.devices, "list_devices", lambda: ({"CABLE Output": 1}, {"Speakers": 2}))
+    monkeypatch.setattr(ui.devices, "default_output", lambda: "Speakers")
+    monkeypatch.setattr(type(window.cfg), "save", lambda self: None)
+    window.io.level, window.engine.whole = 1.0, True                # a recording runs, which must go on
+    window.cfg.random_length, window.cfg.max_blend = False, 30
+
+    def parts(w):
+        return [w] + [x for c in w.winfo_children() for x in parts(c)]
+    for on in (True, False):
+        w = window.settings()
+        w.withdraw()
+        said = {str(x["text"]): x for x in parts(w) if x.winfo_class() == "TButton"}
+        slider = next(x for x in parts(w) if x.winfo_class() == "Scale" and int(x["to"]) == 40)
+        assert slider["state"] == ("normal" if on else "disabled")
+        said["Random: off" if on else "Random: on"].invoke()
+        assert slider["state"] == ("disabled" if on else "normal")
+        said["Save"].invoke()
+        assert window.cfg.random_length == window.engine.random_length == on
+        assert window.engine.max_blend == 30                        # the slider is remembered
 
 
 def test_a_picture_that_fails_does_not_stop_the_window(window, monkeypatch):

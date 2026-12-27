@@ -1,10 +1,12 @@
+import re
+
 import numpy as np
 import pytest
 
 from sim import Sim, ambient, attacks, song
 from segue import SR
 from segue.analysis import Listener, dsp_beats, find_boundary, harmony, make_grid
-from segue import mixer
+from segue import engine, mixer
 from segue.mixer import make_transition
 from segue.timeline import Timeline
 
@@ -38,6 +40,42 @@ def transition(a, b, gap=1.0, budget=40.0, played=40.0, listener=L, **kw):
     tl.append(b[0][:40 * SR])
     s = make_transition(tl, listener, end, start, int(end - played * SR), int(budget * SR), **kw)
     return tl, s
+
+
+def test_random_length_is_drawn_once_for_each_mix(monkeypatch):
+    drawn, made, real = [], [], engine.make_transition
+
+    def spy(*a, **kw):
+        drawn.append(kw["max_blend"])
+        made.append(real(*a, **kw))
+        return made[-1]
+    monkeypatch.setattr(engine, "make_transition", spy)
+    picks = iter([10.0, 47.0, 20.0])
+    monkeypatch.setattr(engine.random, "uniform", lambda lo, hi: next(picks))
+    Sim(Drums(), [song(120, 40), song(122, 40, seed=2), song(124, 40, seed=3)], lead=90, max_blend=24,
+        random_length=True).run()
+    assert drawn == [10.0, 40.0]                                    # not beyond the end of the slider
+    bars = [int(re.search(r"(\d+) bars", s.detail)[1]) for s in made]
+    assert 2 * bars[0] <= 10.5 and 2 * bars[1] > 24, bars
+    e, t = engine.Engine(L, max_blend=24, random_length=True), engine.Track("")
+    assert e._length(t) == e._length(t) == 20.0                     # the same when it is planned again
+    e.random_length = False
+    assert e._length(t) == 24 and not t.length
+
+
+def test_random_lengths_cover_the_slider():
+    e = engine.Engine(L, random_length=True)
+    x = np.array([e._length(engine.Track("")) for _ in range(4000)])
+    assert x.min() >= 8 and x.max() == 40 and 0.12 < (x == 40).mean() < 0.28
+    assert np.histogram(x[x < 40], 8, (8, 40))[0].min() > 300       # none is preferred
+
+
+def singer(bpm, bars, until):
+    """A song with a voice, in the range that Split takes for one, up to this many beats before its end."""
+    x, beats = song(bpm, bars)
+    x, t = x.copy(), np.arange(len(x)) / SR
+    voice = 0.08 * np.sin(2 * np.pi * 3300 * t) * (t < beats[-1] / SR - (until - 1) * 60 / bpm)
+    return x + voice[:, None].astype(np.float32), beats
 
 
 def misalignment_ms(s, desk):
@@ -211,6 +249,44 @@ def test_only_the_two_songs_decide(step):
 def test_song_without_a_beat():
     _, s = transition(ambient(40), song(118, 40))
     assert s.kind in ("wash", "echo", "build", "riser", "freeze", "reverse", "wind")
+
+
+def voice_after(s, bpm):
+    """Decibels of the voice in each beat of the last three bars before the new song."""
+    from segue.effects import band
+    k = int(60 / bpm * SR)
+    x = band(s.audio, 3200, 3400)
+    return [10 * np.log10((x[s.b_at - i * k:s.b_at - (i - 1) * k] ** 2).mean() + 1e-12) for i in range(12, 0, -1)]
+
+
+@pytest.mark.parametrize("gap", [2, 100])
+@pytest.mark.parametrize("style", ["echo", "spin", "reverse", "wind"])
+def test_voice_is_not_cut_off_for_what_edm_mode_wants(style, gap):
+    kw = dict(budget=8, effects=(style,), floor_gap=gap * SR)
+    _, s = transition(singer(92, 24, 0), song(140, 40, seed=5), listener=Split(), **kw)
+    assert s.kind == style and "played" not in s.detail             # it sings up to the end
+    _, s = transition(singer(92, 24, 6), song(140, 40, seed=5), listener=Split(), **kw)
+    assert "played" in s.detail, s.detail                        # it has ended before that
+    _, s = transition(singer(92, 24, 0), song(140, 40, seed=5), **kw)
+    assert "played" in s.detail, s.detail                        # without parts nothing is left out
+
+
+def test_loop_build_repeats_bars_under_a_voice_as_before():
+    kw = dict(budget=8, effects=("build",), floor_gap=100 * SR)
+    _, s = transition(singer(92, 24, 0), song(140, 40, seed=5), listener=Split(), **kw)
+    assert s.kind == "build" and "played" in s.detail, s.detail
+    lv = voice_after(s, 92)
+    assert max(lv) - min(lv) > 60, np.round(lv)                     # the voice is left out, with nothing after it
+
+
+def test_last_words_ring_out_where_bars_are_repeated():
+    _, s = transition(singer(92, 24, 0), song(140, 40, seed=5), listener=Split(), floor_gap=16 * SR, short=True,
+                      budget=8, effects=("reverse",))
+    assert "played" in s.detail, s.detail
+    lv = voice_after(s, 92)
+    first = next(i for i, v in enumerate(lv) if v < max(lv) - 1.5)   # the voice is over, and does not just stop
+    assert lv[first] > max(lv) - 12 and lv[first + 2] > max(lv) - 24, np.round(lv)
+    assert lv[-1] < max(lv) - 12, np.round(lv)
 
 
 class Split:

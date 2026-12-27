@@ -25,7 +25,7 @@ SURE_RISE = 10     # decibels by which the bass has to rise at both; many drops 
 SURE_POWER = 4.5, 4  # decibels by which the new drop may be softer, in the bass and overall
 SURE_KICKS = 0.35  # how far apart kicks() of both drops may be: house does not lead into half-time dubstep
 SURE_CHORDS = 0.6  # how well the notes around both drops go together; 0.53 is usual for any two songs
-LONGEST = 4 * 3600 # seconds that are recorded at most
+ROOM = 8e9         # bytes of memory that a recording takes at most, which is eleven and a half hours
 KEEP_FREE = 3e9    # bytes of memory that are left to everything else
 
 
@@ -35,7 +35,7 @@ class Record:
 
     def __init__(self):
         self.blocks, self.first, self.head = [], 0, 0   # `first` is the number of the oldest block
-        self.cap = LONGEST * SR
+        self.cap = int(ROOM // 4)  # samples, of two channels with two bytes each
 
     @property
     def tail(self):

@@ -58,3 +58,17 @@ def test_loop_comes_down_under_a_quiet_song(desk):  # noqa: F811
     assert drums[-2] < max(drums) - 4
     assert max(np.abs(np.diff(drums[1:-1]))) < 4                # bit by bit
 
+
+@pytest.mark.parametrize("drums, held", [((0, 0), True), ((0, 999), False)])
+def test_low_notes_of_a_looped_melody_are_stretched_like_the_melody(drums, held, desk, monkeypatch):  # noqa: F811
+    from segue import effects as fx
+    ways, real = [], fx.render
+
+    def spy(x, src, out, semitones=None, tonal=False, reach=0.012):
+        ways.append(tonal)
+        return real(x, src, out, semitones, tonal, reach)
+    monkeypatch.setattr(fx, "render", spy)
+    s = mix(song(118, 28, chan=0, drums=drums, snare=0.5), song(126, 44, chan=1, seed=5))
+    d = desk[0]
+    assert d.bed and ("other" in d.lay.parts) == held and ("old melody" in s.detail) == held, s.detail
+    assert any(ways) and not all(ways) and (sum(ways) >= 4) == held, ways       # drums and voice never are

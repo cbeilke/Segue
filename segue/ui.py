@@ -10,7 +10,7 @@ import webbrowser
 
 from . import SR, __version__, devices, update
 from .analysis import Listener
-from .engine import Engine
+from .engine import LENGTHS, Engine
 from .mixer import EFFECTS
 from .media import Follower, MediaSession, name_of
 from .decks import H, W
@@ -96,8 +96,8 @@ class App:
         c = self.canvas = tk.Canvas(self.root, width=W, height=H, bg=BG, highlightthickness=0)
         c.pack()
         self.hint = ""
-        self.stage = Stage(c, lambda key: self.media.cover(key) if self.media else None, self.toggle, self.go_next,
-                           self._hint, self.cfg.glow)
+        self.stage = Stage(c, lambda key: self.media.cover(key) if self.media else None, self.toggle,
+                           lambda: self.go_next("decks"), self._hint, self.cfg.glow)
         middle = W / 2
         self.state = Words(c, 24, 14, ("Segoe UI", 10), LIGHT)
         self.left = Words(c, W - 24, 11, ("Segoe UI Semibold", 12), TEXT, "ne")
@@ -176,7 +176,7 @@ class App:
                                  on_filled=lambda: self.media.pause(),
                                  on_live=lambda: self.media.listen(),
                                  effects=tuple(k for k in EFFECTS if k not in self.cfg.off),
-                                 edm=self.cfg.edm, whole=whole)
+                                 edm=self.cfg.edm, whole=whole, random_length=self.cfg.random_length)
             self.media = self.media_factory(Follower(self.engine, self.cfg.keep))
             self.io = self.io_factory(self.engine, ins[source], outs[speakers])
             self.media.start()
@@ -214,8 +214,9 @@ class App:
         else:
             self.engine.hold()
 
-    def go_next(self):
+    def go_next(self, where="button"):
         if self.io:
+            log.info("asked to mix to the next song (%s)%s", where, ", while paused" if self.engine.paused else "")
             self.engine.next()
 
     def listen_first(self):
@@ -430,14 +431,33 @@ class App:
             values[key] = tk.StringVar(value=cur)
             row(text, ttk.Combobox(f, textvariable=values[key], values=names, state="readonly",
                                    width=46))
-        for key, text, lo, hi in (("lead", "Head start (seconds of silence at the start)", 45, 240),
-                                  ("max_blend", "Transition length", 8, 40)):
+        def slider(master, key, lo, hi):
             values[key] = tk.IntVar(value=getattr(self.cfg, key))
-            row(text, tk.Scale(f, from_=lo, to=hi, orient="horizontal", variable=values[key],
-                               bg=BG, fg=TEXT, troughcolor=PANEL, highlightthickness=0, bd=0,
-                               activebackground=ACCENT, showvalue=key == "lead"))
-        ends = ttk.Frame(f)
-        ends.pack(fill="x")
+            return tk.Scale(master, from_=lo, to=hi, orient="horizontal", variable=values[key],
+                            bg=BG, fg=TEXT, troughcolor=PANEL, highlightthickness=0, bd=0,
+                            activebackground=ACCENT, showvalue=key == "lead")
+        row("Head start (seconds of silence at the start)", slider(f, "lead", 45, 240))
+        box = ttk.Frame(f)
+        row("Transition length", box)
+        box.columnconfigure(0, weight=1)
+        length = slider(box, "max_blend", *LENGTHS)
+        length.grid(row=0, column=0, sticky="we")
+        ends = ttk.Frame(box)
+        ends.grid(row=1, column=0, sticky="we")
+        chance = values["random_length"] = tk.BooleanVar(value=self.cfg.random_length)
+
+        def show_chance():
+            on = chance.get()
+            dice.configure(text="Random: on" if on else "Random: off", style="Accent.TButton" if on else "TButton")
+            length.configure(state="disabled" if on else "normal", sliderlength=1 if on else 30,  # no handle
+                             sliderrelief="flat" if on else "raised")
+
+        def toggle_chance():
+            chance.set(not chance.get())
+            show_chance()
+        dice = ttk.Button(box, width=11, command=toggle_chance)
+        dice.grid(row=0, column=1, rowspan=2, padx=(12, 0))
+        show_chance()
         for i, (text, side) in enumerate((("Short", "w"), ("Medium", ""), ("Long", "e"))):
             ends.columnconfigure(i, weight=1, uniform="ends")
             ttk.Label(ends, text=text, style="Dim.TLabel").grid(row=0, column=i, sticky=side)
@@ -467,7 +487,7 @@ class App:
             self.stage.glow = self.cfg.glow
             if self.io and self.engine.whole:  # a restart would throw the recording away
                 self.media.f.keep = self.cfg.keep
-                self.engine.max_blend = self.cfg.max_blend
+                self.engine.max_blend, self.engine.random_length = self.cfg.max_blend, self.cfg.random_length
                 self.engine.effects = tuple(k for k in EFFECTS if k not in self.cfg.off)
             elif self.listener and not self.loading:
                 self.start()
