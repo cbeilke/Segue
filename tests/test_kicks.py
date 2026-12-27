@@ -61,9 +61,11 @@ def test_half_time_does_not_lead_into_house():
         assert fit(drop(a), drop(b), True) is not None
 
 
-def test_it_is_only_a_preference_in_edm_mode():
-    apart, alike = fit(drop(0.05), drop(0.7)), fit(drop(0.7), drop(0.7))
+def test_edm_mode_only_refuses_what_is_far_apart():
+    apart, alike = fit(drop(0.2), drop(0.65)), fit(drop(0.65), drop(0.65))
     assert apart is not None and alike > apart > alike - 0.5
+    assert fit(drop(0.2), drop(0.65), True) is None
+    assert fit(drop(0.05), drop(0.7)) is None and fit(drop(0.7), drop(0.05)) is None
 
 
 def test_route_takes_the_song_as_a_whole_instead():

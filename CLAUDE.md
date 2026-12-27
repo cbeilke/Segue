@@ -2,7 +2,7 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.01 (alpha 29)**, built on
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.02 (alpha 30)**, built on
 2026-12-27. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
@@ -68,7 +68,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 875 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 902 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -101,7 +101,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a1.01 dist/Segue-a1.01-Setup.exe dist/Segue-a1.01-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.01 (alpha 29)"
+    gh release create a1.02 dist/Segue-a1.02-Setup.exe dist/Segue-a1.02-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.02 (alpha 30)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -187,6 +187,15 @@ Ideas that explain most of the code:
   in memory only, 8 GB at most (`ROOM`, 11.5 hours; up to a1.00 it was four hours, which a listener who wanted to
   record all night would have met at 4 in the morning). A recording also ends when less than `KEEP_FREE` has been left for a minute (`Engine._full`). Up to a0.27
   a moment was enough: eleven test workers beside a real recording ended it after 31 minutes.
+  The longest one so far (a1.01) ran 11 h 34 min and took 210 songs without a dropout. Segue grew by 7.4 GiB, of which
+  7.3 were audio, on top of a constant 4.9; Chrome grew by 4.6 beside it. 4.7 GiB were free at the end, but Windows
+  could promise only 2.2 more: programs reserve more than they use. So `_full` also looks at that since a1.02
+  (`memory_to_give`, `KEEP_GIVE`), and `Status.room` tells the window how much longer a recording can get.
+- **A mix that waits** (`ALONE`, `Engine.ready`, since a1.02): that recording was full at noon, and the mix began out loud
+  in an empty home. When a recording ends by itself and nobody has used the PC for ten minutes, the mix is
+  prepared and paused. *Play the mix* always plays. Tested with a simulated player only.
+- **No audio on the disk**: moving long recordings there to save memory was considered for a1.02. The listener decided
+  against it.
 - **From the mix into live music** (`Engine._go_live`, `_rejoin`, `_join`, since a0.25): when what is left of the
   mix is worth one head start, not counting what planned overlaps still use up, the same engine drops `whole`,
   captures again behind the recording (`joint`) and asks the player to go on (`on_live`, `MediaSession.listen`).
@@ -223,6 +232,11 @@ Ideas that explain most of the code:
   with epilepsy. Covers come from the media session and stay in memory. A browser first shows the one of the song
   before (`media.LOOKS`). Tests share one main window per process: Windows sometimes fails to load Tk a second
   time.
+- **Play now** (`Engine.start_now`, `_afford`, since a1.02): with 240 s of head start the listener pressed Play during the
+  wait and took it for broken, because only the full head start began the music. Now it starts with what is stored,
+  3 s at least (`EARLY`). Mixes planned during the wait count on the whole head start (a real drain was 41 s), so
+  those that would leave less than `LOW` are planned again if they are 20 s or more away. Below about 17 s
+  nothing is mixed until a pause fills it up. Not used by a listener yet.
 - **Clicks that were not meant** (since a1.01): a listener pressed play after a pause, and the old song was left early.
   The log had "moving on" but not why. While paused neither record turns, and a click on the wrong one, or anywhere on
   the far side of the crossfader, asked for the next song. Now both records play while paused, and the crossfader
@@ -287,9 +301,26 @@ Ideas that explain most of the code:
 - **Where the new beat hits** (`Desk.moment`): at the usual head start B enters over a loop of A's beat, so
   styles differ in how that beat is handed over. `_echo`, `_build`, `_riser`, `_spin` and `_chop` do it at the
   bar where B's drums come in, or at the start of a phrase near the middle if B has had them all along.
+- **No kind of mix twice in a row** (`Engine._near`, `mixer.COOL`, `whole.COOL_DROP`, `Settings.vary`, since a1.02): up to a1.01 only the
+  two songs counted, as the listener had asked. In a mix of 210 songs, 24 of the first 151 changes were of the same
+  kind as the one before: 16 drop to drop (once six in a row), 5 part swaps, 3 half-times. The listener then asked for a
+  rule against that, and for a cooldown against two styles taking turns. The last style cannot be picked; one used 2, 3
+  or 4 mixes ago scores 0.12, 0.06 or 0.03 less. On the 196 measured pairs in an order where like follows like,
+  A-B-A-B came up in 3% of the changes without a rule, in 10% with the first rule alone, in 0.3% with both; the style
+  picked scores 0.02 below the best on average. A mix that is planned again also looks at the one after it. Songs that
+  were not mixed do not count. *Listen first* spreads its drop to drop mixes with that in view (`route`). In live EDM
+  mode a song that came in on its drop is not searched for another one; the button still allows it. With no other style
+  left there is a plain blend or crossfade, which is the only kind that can come twice. While the head start is `short`, the
+  cooldown rests, because loop builds win the most back: without stems, seven songs then end up 2 to 5 s lower than
+  before the rule (3 to 5 without that exception), with stems no lower at all. The log says `not parts 0.95 twice in a row`
+  and `jet 0.90 less 0.12 for 2 mixes ago`. Not heard yet.
+- **Drops with different rhythms in EDM mode** (`EDM_KICKS`, since a1.02): the limit on `kicks` used to hold without EDM mode only.
+  In the 210-song mix, 11 of 51 drop to drop mixes had kicks more than 0.5 apart, which is the kind that the listener had
+  said "didnt work super well together" (see a0.27). Nobody heard those 11. *Listen first* now takes another drop or an ordinary mix.
+  Live, where the next song's first drop is the only choice, nothing is refused for it yet.
 - **The choice of style is a set of hand-written scores** (`SUITS`), fed by what the models hear
-  (`Desk.traits`: 0 to 1 each). It depends on the two songs only: the listener does not want earlier changes
-  to matter, but does want variety, as from a real DJ. Up to a0.18 part swaps had a fixed score of 1.0 and
+  (`Desk.traits`: 0 to 1 each). It depends on the two songs, apart from the rule above. The listener wants variety,
+  as from a real DJ. Up to a0.18 part swaps had a fixed score of 1.0 and
   won 82% of 96 real pairs. Now each style has a niche, and the start values in `SUITS` were fitted on real
   pairs, with both kinds of music counting the same. With fifteen styles: on 107 pairs of varied songs
   bass swaps lead with 17% and part swaps are 7%, on 89 pairs from a bass music station part swaps lead with

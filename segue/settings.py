@@ -18,6 +18,7 @@ class Settings:
     edm: bool = False     # look for drop to drop mixes without being asked
     keep: bool = True     # press play again when the music pauses by itself while nobody is at the PC
     glow: bool = True     # the window glows while songs are mixed
+    vary: bool = True     # no kind of mix comes twice in a row
     off: list = field(default_factory=list)  # effects that are switched off; new ones start on
 
     @classmethod

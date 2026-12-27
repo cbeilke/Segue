@@ -143,7 +143,7 @@ class Whole(Sim):
 
 def test_playlist_is_recorded_in_silence_and_mixed_when_it_ends():
     made = [edm(bpm, times=2, seed=i, root=45) for i, bpm in enumerate((128, 126, 129))]
-    s = Whole(made, edm=True).record()
+    s = Whole(made, edm=True, vary=False).record()
     assert not np.concatenate(s.out).any() and s.e.state == "recording" and not s.stopped
     while s.e.state == "recording":                             # nothing follows: it starts by itself
         s.e.feed(np.zeros((s.block, 2), np.float32))
@@ -262,6 +262,68 @@ def test_recording_ends_when_memory_runs_low(monkeypatch):
     s.step()
     assert s.e.state != "recording" and s.stopped               # next to nothing is left
     assert whole.memory_left() is None or whole.memory_left() > 0
+    assert whole.memory_to_give() is None or whole.memory_to_give() > 0
+
+
+def test_recording_ends_when_windows_has_no_more_to_give(monkeypatch, caplog):
+    """After a night there were 4.7 GB free, but Windows could promise only 2.2 GB more."""
+    caplog.set_level("INFO")
+    s = Whole([song(120, bars=60)])
+    monkeypatch.setattr(engine, "memory_left", lambda: 5e9)
+    monkeypatch.setattr(engine, "memory_to_give", lambda: 2.4e9)
+    s.record(20 * SR)
+    assert s.e.state == "recording" and "memory is low" not in caplog.text
+    monkeypatch.setattr(engine, "memory_to_give", lambda: 1.2e9)
+    s.record(75 * SR)
+    assert s.e.state == "recording" and "1.2 GB that Windows can still give" in caplog.text
+    s.record(82 * SR)
+    assert s.e.state != "recording" and s.stopped
+    s = Whole([song(120, bars=40)])
+    monkeypatch.setattr(engine, "memory_to_give", lambda: 0.3e9)
+    s.record(2 * SR)
+    assert s.e.state != "recording"                             # the next request could fail
+    s = Whole([song(120, bars=40)])
+    monkeypatch.setattr(engine, "memory_left", lambda: None)    # Windows does not say
+    monkeypatch.setattr(engine, "memory_to_give", lambda: None)
+    s.record(70 * SR)
+    assert s.e.state == "recording" and s.e.status().room > 11 * 3600
+
+
+def test_room_that_is_left_is_known(monkeypatch):
+    s = Whole([song(120, bars=40)])
+    s.record(30 * SR)
+    assert abs(s.e.status().room - (s.e.tl.cap / SR - 30 - 30)) < 2             # the limit of a recording
+    monkeypatch.setattr(engine, "memory_left", lambda: 3e9 + 3600 * SR * 4)
+    s.step()
+    assert abs(s.e.status().room - 3600) < 2                                    # or what the PC has left
+    s.e.play_mix()
+    assert s.e.status().room is None
+
+
+@pytest.mark.parametrize("away, asked, waits", [(engine.ALONE + 5, False, True), (60, False, False),
+                                                 (engine.ALONE + 5, True, False)])
+def test_mix_waits_for_play_when_nobody_is_there(away, asked, waits, caplog):
+    """A recording was full after a night, and its mix started out loud in an empty home."""
+    caplog.set_level("INFO")
+    s = Whole([song(120, bars=40), song(122, bars=40, seed=2)], nobody=lambda: away).record()
+    if asked:                                                   # by somebody with a remote control, say
+        s.e.play_mix()
+    while s.e.state != "playing":
+        s.e.feed(np.zeros((s.block, 2), np.float32))
+        s.e.tick()
+    assert s.e.paused == s.e.status().ready == waits and ("waits for Play" in caplog.text) == waits
+    if waits:
+        s.e.resume()                                            # the player, not the listener
+        s.e.pause()
+        before = s.e.p
+        for _ in range(100):
+            assert not s.e.read(s.block).any()
+            s.e.tick()
+        assert s.e.p == before and s.e.status().state == "paused" and s.e.status().songs == 2
+        s.e.resume(keep_ended=True)                             # this is what the Play button does
+    assert not s.e.paused and not s.e.status().ready
+    y = np.abs(s.mix()).max(1)
+    assert (y[:len(y) // SR * SR].reshape(-1, SR).max(1)[1:-3] > 0.01).all()
 
 
 def test_recording_has_room_for_a_night(monkeypatch):
@@ -313,12 +375,12 @@ def test_button_records_then_plays(monkeypatch):
     monkeypatch.setattr(Media, "pause", lambda self: did.append("pause"), raising=False)
     did = []
     a = ui.App.__new__(ui.App)
-    a.cfg, a.listener = Settings(), SimpleNamespace(stem_model=None)
+    a.cfg, a.listener = Settings(vary=False), SimpleNamespace(stem_model=None)
     a.media_factory, a.io_factory, a.problem = Media, IO, ""
     a.engine = a.io = a.media = None
     a.listen_first()                                            # nothing runs yet
     a.start()
-    assert not a.engine.whole
+    assert not a.engine.whole and not a.engine.vary
     a.listen_first()
     assert a.engine.whole and a.engine.state == "recording" and did == ["play"]
     a.toggle()

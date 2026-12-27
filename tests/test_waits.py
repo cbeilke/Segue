@@ -57,6 +57,69 @@ class Player:
 A, B = song(140, bars=60, seed=1)[0], song(142, bars=60, seed=2)[0]
 
 
+@pytest.mark.parametrize("wait", [1, 25])
+def test_listener_starts_the_music_early(monkeypatch, caplog, wait):
+    caplog.set_level(logging.INFO)
+    p = Player(monkeypatch).run(wait, A, "A")
+    assert not p.heard().any()
+    p.e.start_now()
+    p.run(8, A, "A")
+    assert p.heard()[3:].all() and p.e.state == "playing" and "started early" in caplog.text
+    assert abs(p.leads[-1] - max(wait, engine.EARLY)) < 0.5      # and the player goes on as before
+    p.e.start_now()                                             # nothing to start any more
+    p.e.hold()
+    p.run(60, A, "A")
+    assert p.leads[-1] > 59 and p.did and not p.e.early         # a pause fills up the rest
+    p.e.resume(keep_ended=True)
+    p.heard()
+    assert p.run(5, A, "A").heard().all()
+
+
+def test_early_start_after_a_pause_and_not_without_music(monkeypatch):
+    p = Player(monkeypatch)
+    p.e.start_now()
+    assert p.e.state == "waiting" and not p.e.early
+    p.run(10, A, "A")
+    p.e.hold()
+    p.run(5, A, "A")
+    p.e.start_now()
+    p.heard()
+    assert p.run(5, A, "A").heard().all() and p.e.status().state == "playing"
+
+
+def test_waiting_for_the_whole_head_start_is_as_before(monkeypatch):
+    p = Player(monkeypatch).run(58, A, "A")
+    assert not p.heard().any()
+    monkeypatch.setattr(p.e, "_afford", lambda: pytest.fail("nothing has to be planned again"))
+    p.run(6, A, "A")
+    assert p.heard()[-3:].all()
+
+
+def test_mix_planned_for_the_whole_head_start_is_planned_again(monkeypatch):
+    """The end of A and most of the opening of B are stored when the listener starts the music."""
+    p = Player(monkeypatch, lead=200).run(103, A, "A").run(50, B, "B")
+    e = p.e
+    assert e.pending and e.state == "buffering"
+    planned = e.pending[0]
+    costs = planned.drain / SR
+    monkeypatch.setattr(engine, "LOW", int(e.lead / SR - costs) + 5)     # so that it would leave too little
+    e.start_now()
+    p.run(1, B, "B")
+    assert costs > 10 and not any(s is planned for s in e.pending)
+    p.run(15, B, "B")
+    assert len(e.pending) == 1 and e.tracks[1].state == "done" and "straight" not in e.tracks[1].how
+    p.heard()
+    assert p.run(75, B, "B").heard()[:-20].all()                # through the mix without a gap
+
+
+def test_what_is_stored_plays_at_once_when_the_music_has_stopped(monkeypatch):
+    p = Player(monkeypatch).run(12, A, "A").run(6, there=False)
+    assert p.e.status().rest > 5
+    p.heard()
+    p.e.start_now()
+    assert p.run(5, there=False).heard().all()
+
+
 def test_another_song_picked_while_filling(monkeypatch, caplog):
     """As it happened: 12 s of a song, then the player was gone for 11 s, then another song."""
     caplog.set_level(logging.INFO)
@@ -134,7 +197,8 @@ def test_the_window_says_what_it_waits_for(monkeypatch):
     a.engine, a.io, a.media = p.e, SimpleNamespace(level=1), SimpleNamespace(error="", f=p.f, elsewhere="")
     a.listener, a.loading, a.problem = SimpleNamespace(hardware="", notes=[]), "", ""
     a._show()
-    assert a.title["text"].startswith("Music starts in 30") and a.artist["text"] == "Listening ahead"
+    assert a.title["text"].startswith("Music starts in 30") and a.artist["text"].startswith("Listening ahead. Play now")
+    assert a.play["text"] == "Play now"
     assert shown[-1].title == "A"                               # it lies on a deck already
     p.run(10, there=False)
     a._show()

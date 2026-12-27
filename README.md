@@ -1,4 +1,4 @@
-# Segue a1.01 (alpha 29)
+# Segue a1.02 (alpha 30)
 
 ## The two-minute pitch
 
@@ -42,7 +42,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a1.01-Setup.exe** from
+1. Download **Segue-a1.02-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -63,7 +63,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
   *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.01-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.02-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -71,8 +71,9 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 
 ## Use
 
-Open Segue, then play an album or playlist. After the head start, music begins. The top right corner counts
-down what is left of the song and, once the next mix is planned, when it starts.
+Open Segue, then play an album or playlist. After the head start, music begins. *Play now* starts it
+at once, with the seconds that are stored so far. The top right corner counts down what is left of the song and,
+once the next mix is planned, when it starts.
 
 The window shows two decks. The record of the song you hear turns, with its cover on the label, and the needle moves
 inwards as the song goes on. The next song waits on the other deck. It starts to turn when the mix begins, and
@@ -99,19 +100,22 @@ Segue follows whichever app plays into the cable, so there is nothing to choose:
   the songs are mixed the ordinary way. Press the button again to cancel.
 - **EDM mode** is a switch to turn on while you listen to dance music. Segue then mixes drop to drop by
   itself, whenever both songs have a drop and there is enough head start. You hear at least one full
-  drop of each song first. Songs without a drop are mixed the ordinary way.
+  drop of each song first. Songs without a drop are mixed the ordinary way, and so is every song that has just come
+  in on its drop, because no kind of mix comes twice in a row. A switch in Settings allows it.
 - **Listen first** records your playlist in silence, for up to eleven and a half hours, and then plays a mix of it.
   Because Segue knows every song by then, no drop comes too late, and it picks the drops that go together
-  best. The mix starts when the playlist ends or when you press *Play the mix*. With EDM mode off, the
+  best. The mix starts when the playlist ends or when you press *Play the mix*. If nobody has used the PC for ten
+  minutes when the playlist ends, the mix waits until you press *Play*. With EDM mode off, the
   songs are played whole, except where two of them clearly suit a drop to drop mix: strong drops in both,
   chords and rhythms that fit, tempos within 10%, and most of both songs still to be heard. An hour takes about 0.7 GB
-  of memory, and a recording takes 8 GB at most. Nothing is written to disk, and closing Segue forgets it.
+  of memory, and a recording takes 8 GB at most. The window shows how much longer it can get. Nothing is written to
+  disk, and closing Segue forgets it.
   Shortly before the mix ends, Segue starts your music app again and listens ahead, so that the last song
   is mixed into whatever plays next. A song that was cut off by *Play the mix* goes on where it stopped.
 
 A drop to drop mix leaves out the next song's intro, and that uses up about a minute of head start.
 With 90 seconds there is enough for one. The ordinary changes after it win it back over about seven
-songs, *Pause* does so at once, and a head start of up to 240 seconds in Settings allows several in a row.
+songs, *Pause* does so at once, and a head start of up to 240 seconds in Settings leaves room for more of them.
 
 ## What it does at each change
 
@@ -151,7 +155,8 @@ makes the chords fit, and **Tempo ride** allows the larger tempo differences.
 Where the old song has no beat that could play on, the **new beat comes first**: the drums of the new
 song start under the last bars of the old one, and the new song itself follows on that beat.
 
-Segue picks the style that suits the two songs, whatever was played before. It goes by how alike their
+Segue picks the style that suits the two songs, but never the same one twice in a row. A style that was used two to
+four mixes ago counts for a little less, so that two styles do not take turns. It goes by how alike their
 beats are, how well their chords fit, how far apart the tempos are, and how the new song begins: with a
 voice, a melody or its full beat, quietly or with force. Between songs without a shared beat, a hard-driving
 ending is more likely to be spun back, and one of melodies and voices to dissolve. A plain crossfade
@@ -180,6 +185,8 @@ again. When there is no time to split two songs, Segue still uses the effects, o
   to three times. If it pauses again within a minute, Segue leaves it alone.
 - **Glow while songs are mixed, with a new color on every beat**: the colors fade into each other and stay about
   equally bright, so nothing flashes. Switch it off if you want a plain window.
+- **Never play the same kind of mix twice in a row**: on unless you switch it off. Then only the two songs count,
+  whatever was played before.
 - **Effects Segue may use**: untick any that you do not like.
 - **Updates**: Segue contacts GitHub only when you press *Check for updates*.
 
@@ -187,6 +194,12 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a1.02**: *Play now* starts the music before the head start is full. Before, *Play* did nothing until then.
+  A *Listen first* mix that is done while nobody is at the PC waits for *Play*, and no longer starts out loud in an
+  empty home. While recording, the window shows how much more there is room for. A recording also ends in time when
+  other programs have reserved nearly all the memory without using it. No kind of mix comes twice in a row any more,
+  drop to drop included, and one that was used lately is less likely to come back soon. Settings has a switch for it.
+  In EDM mode, *Listen first* no longer runs a drop with a kick on every beat into one in half time.
 - **a1.01**: *Listen first* can record all night: up to 8 GB of memory, which is about eleven and a half hours.
   Before, the mix started by itself after four hours. *Random* beside the length slider gives every mix a length
   of its own. Where the last bars of a song are repeated, its voice no longer stops dead: it sings to the end

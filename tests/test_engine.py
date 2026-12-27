@@ -235,10 +235,10 @@ def test_far_apart_tempos_change_with_an_effect_not_a_crossfade():
 
 
 @pytest.mark.parametrize("step", [3, 0])
-def test_only_the_two_songs_decide(step):
-    """Pairs of one kind get one style, however often it was used before."""
+def test_only_the_two_songs_decide_where_repeats_are_allowed(step):
+    """Pairs of one kind get one style, however often it was used before. test_vary.py has the rule without that."""
     songs = [song(b, 40, 45 + step * (i % 2), seed=i) for i, b in enumerate((120, 124, 118, 122, 126))]
-    s = Sim(Drums(), songs, lead=90, max_blend=40)
+    s = Sim(Drums(), songs, lead=90, max_blend=40, vary=False)
     how = {}
     while s.t < len(s.src):
         s.step()

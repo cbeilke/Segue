@@ -24,9 +24,13 @@ SURE_TEMPO = 1.1   # tempo difference; 130 to 141 BPM was liked
 SURE_RISE = 10     # decibels by which the bass has to rise at both; many drops at 140 BPM have 10 or 11
 SURE_POWER = 4.5, 4  # decibels by which the new drop may be softer, in the bass and overall
 SURE_KICKS = 0.35  # how far apart kicks() of both drops may be: house does not lead into half-time dubstep
+COOL_DROP = {2: 0.4, 3: 0.2, 4: 0.1}  # what drop to drop is worth less so many mixes after the last one; it is
+                   # worth 1.4 or so. mixer.COOL has the same for the other kinds
+EDM_KICKS = 0.5    # the same in EDM mode; up to a1.01 any two would do, and 11 of 51 mixes were further apart
 SURE_CHORDS = 0.6  # how well the notes around both drops go together; 0.53 is usual for any two songs
 ROOM = 8e9         # bytes of memory that a recording takes at most, which is eleven and a half hours
 KEEP_FREE = 3e9    # bytes of memory that are left to everything else
+KEEP_GIVE = 1.5e9  # bytes that Windows can still promise, page file included; it usually makes that larger in time
 
 
 class Record:
@@ -82,17 +86,27 @@ class Record:
         self.append(x * np.linspace(1, 0, len(x), dtype=np.float32)[:, None] ** 2)
 
 
-def memory_left():
-    """Bytes of memory that are free, or None when Windows does not say."""
+def _memory(field):
     class Status(ctypes.Structure):
         _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
-            [(n, ctypes.c_ulonglong) for n in ("total", "free", "a", "b", "c", "d", "e")]
+            [(n, ctypes.c_ulonglong) for n in ("total", "free", "limit", "give", "c", "d", "e")]
     s = Status()
     s.size = ctypes.sizeof(s)
     try:
-        return s.free if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+        return getattr(s, field) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
     except AttributeError:
         return None
+
+
+def memory_left():
+    """Bytes of memory that are free, or None when Windows does not say."""
+    return _memory("free")
+
+
+def memory_to_give():
+    """Bytes that Windows can still promise to programs, or None. What they reserve counts, used or not. When this
+    is used up, every request fails, even with memory free."""
+    return _memory("give")
 
 
 @dataclass(eq=False)
@@ -162,7 +176,7 @@ def fit(a, b, sure=False):
         shift = _shift(fits)
         chords = fits[shift]
     apart = 0.0 if a.kicks is None or b.kicks is None else abs(a.kicks - b.kicks)
-    if sure and (chords < SURE_CHORDS or apart > SURE_KICKS):
+    if apart > (SURE_KICKS if sure else EDM_KICKS) or sure and chords < SURE_CHORDS:
         return None
     return 1 - 0.5 * apart + 0.7 * chords - 0.1 * abs(shift) - 0.6 * ratio / np.log2(MAX_TEMPO) + \
         0.3 * min(1.0, b.gain / 20)
@@ -182,7 +196,7 @@ def _played(seconds):
     return -0.6 * min(2.0, ((seconds - LIKED) / LIKED) ** 2)
 
 
-def route(songs, entry, dropped=False, refused=(), soonest=0, sure=False):
+def route(songs, entry, dropped=False, refused=(), soonest=0, sure=False, vary=False, ago=9):
     """The best way through the songs: for each change (drop to leave at, drop to enter at), or None
     for an ordinary change from the end of one song to the start of the next.
 
@@ -191,20 +205,23 @@ def route(songs, entry, dropped=False, refused=(), soonest=0, sure=False):
     refused  pairs of samples of drops that turned out not to go together
     sure     only where it clearly suits both songs: the first is past its middle, and the second is
              entered before its own, so that most of both is heard
+    vary     never from drop to drop twice in a row, and less gladly soon again
+    ago      how many mixes before the first change the last one was: 1 for the one right before it
     """
     known, heard = {}, SURE_HEARD if sure else HEARD
 
-    def best(k, at, dropped):
+    def best(k, at, dropped, ago):
         """(worth, changes) from song k on, when that is entered at a sample, at a drop or not."""
         if k == len(songs) - 1:
             return 0.0, ()
-        if (k, at) in known:
-            return known[k, at]
+        ago = min(ago, 5) if vary else 5
+        if (k, at, ago) in known:
+            return known[k, at, ago]
         a, b = songs[k], songs[k + 1]
-        worth, after = best(k + 1, b.start, False)
+        worth, after = best(k + 1, b.start, False, ago + (not a.joined))  # there is no mix between joined songs
         top = worth + _played(min(LIKED, (a.end - at) / SR)), (None,) + after
         # one drop of each song is heard in full before it is left at another
-        for d in a.drops if dropped else a.drops[1:]:
+        for d in () if ago == 1 else a.drops if dropped else a.drops[1:]:
             if d.at - at < heard * SR or d.at < soonest or \
                     sure and (a.joined or 2 * d.at < a.start + a.end):
                 continue
@@ -215,11 +232,11 @@ def route(songs, entry, dropped=False, refused=(), soonest=0, sure=False):
                 f = fit(d, e, sure)
                 if f is None:
                     continue
-                worth, after = best(k + 1, e.at, True)
+                worth, after = best(k + 1, e.at, True, 1)
                 s = (d.at - at) / SR
-                worth += f + _played(min(LIKED, s) if sure else s)
+                worth += f + _played(min(LIKED, s) if sure else s) - COOL_DROP.get(ago, 0)
                 if worth > top[0]:
                     top = worth, ((d, e),) + after
-        known[k, at] = top
+        known[k, at, ago] = top
         return top
-    return list(best(0, entry, dropped)[1]) if songs else []
+    return list(best(0, entry, dropped, ago)[1]) if songs else []

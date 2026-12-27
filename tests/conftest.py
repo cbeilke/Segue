@@ -11,3 +11,4 @@ def enough_memory(monkeypatch):
     """A recording ends when memory runs low. The tests must not depend on what else the PC is doing."""
     from segue import engine
     monkeypatch.setattr(engine, "memory_left", lambda: 50e9)
+    monkeypatch.setattr(engine, "memory_to_give", lambda: 50e9)

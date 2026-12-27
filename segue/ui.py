@@ -36,6 +36,17 @@ def countdown(s):
     return text
 
 
+def room(seconds):
+    """How much longer a recording can get. Rounded, because it also depends on what other programs need."""
+    if seconds is None:
+        return ""
+    if seconds >= 5400:
+        return f"Room for about {round(seconds / 1800) / 2:g} more hours"
+    if seconds >= 600:
+        return f"Room for about {round(seconds / 300) * 5} more minutes"
+    return "Room for a few more minutes. Then the mix starts"
+
+
 def working(s):
     """What is going on while the next song has no mix yet: most of that time it is still arriving."""
     if s.wait >= 1:
@@ -107,7 +118,7 @@ class App:
         self.bar = ttk.Progressbar(c, style="Lead.Horizontal.TProgressbar", maximum=1)
         self.bar_at = c.create_window(24, 464, window=self.bar, anchor="nw", width=W - 48, height=14)
         self.lead = Words(c, 24, 480, ("Segoe UI", 10), LIGHT)
-        self.play = self._button("Pause", 7, self.toggle, "Pause or play. While paused, the head start fills up again",
+        self.play = self._button("Pause", 8, self.toggle, "Pause or play. While paused, the head start fills up again",
                                  "Accent.TButton")
         self.skip = self._button("Mix to next", 11, self.go_next, "Mixes the next song in as soon as that is possible")
         self.drop = self._button("Drop to drop", 12, self.drop_mix,
@@ -176,7 +187,8 @@ class App:
                                  on_filled=lambda: self.media.pause(),
                                  on_live=lambda: self.media.listen(),
                                  effects=tuple(k for k in EFFECTS if k not in self.cfg.off),
-                                 edm=self.cfg.edm, whole=whole, random_length=self.cfg.random_length)
+                                 edm=self.cfg.edm, whole=whole, random_length=self.cfg.random_length,
+                                 nobody=lambda: self.media.f.nobody(), vary=self.cfg.vary)
             self.media = self.media_factory(Follower(self.engine, self.cfg.keep))
             self.io = self.io_factory(self.engine, ins[source], outs[speakers])
             self.media.start()
@@ -205,6 +217,12 @@ class App:
             else:
                 self.media.pause()
                 self.engine.pause()
+            return
+        if self.engine.state == "buffering":  # nothing is heard yet, so there is nothing to pause
+            away = self.engine.paused and not self.engine.ended
+            self.engine.start_now()
+            if away:
+                self.media.play()
             return
         if self.engine.paused:
             over = self.engine.ended  # the queue has run out; only the stored audio is left
@@ -316,7 +334,7 @@ class App:
         self._show_whole(s)
         if s.whole and s.state in ("recording", "planning"):
             return
-        self.play["text"] = "Play" if s.state == "paused" else "Pause"
+        self.play["text"] = {"paused": "Play", "buffering": "Play now"}.get(s.state, "Pause")
         self.state["text"] = {"waiting": "Waiting for music", "buffering": "Getting ahead",
                               "playing": "Now playing", "paused": "Paused"}[s.state]
         self.title["text"] = self.artist["text"] = self.how["text"] = ""
@@ -324,13 +342,16 @@ class App:
         if s.state == "buffering":
             left = max(0, s.target - s.lead)
             self.title["text"] = f"Music starts in {left:.0f} s"
-            self.artist["text"] = "Listening ahead"
+            self.artist["text"] = "Listening ahead. Play now starts at once, with fewer seconds for the mixes"
             if s.rest:
                 self.title["text"] = "The music has stopped"
                 self.artist["text"] = f"Waiting for it to go on. What is stored plays in {s.rest:.0f} s"
         elif s.now:
             self.left["text"] = countdown(s)
             self.how["text"] = self._mix_text(s)
+            if s.ready:
+                self.state["text"] = "The mix is ready"
+                self.how["text"] = "The mix has waited for you. Press Play to hear it"
         else:
             self.title["text"] = "Press play in your music app" if s.state == "waiting" else "Playing"
         hunt = self.engine.hunt
@@ -388,7 +409,7 @@ class App:
                 f"{s.songs} song{'' if s.songs == 1 else 's'}, " \
                 f"{int(s.seconds // 60)}:{int(s.seconds % 60):02d} recorded"
             self.artist["text"] = "" if planning else "The mix starts when the playlist ends, or with Play the mix"
-            self.how["text"] = self.lead["text"] = ""
+            self.how["text"], self.lead["text"] = "", "" if planning else room(s.room)
             self.bar["value"] = 0
             self.note["text"] = self._warning(s)
 
@@ -411,7 +432,7 @@ class App:
         w = tk.Toplevel(self.root, bg=BG)
         w.title("Segue settings")
         w.transient(self.root)
-        f = ttk.Frame(w, padding=(20, 12))
+        f = ttk.Frame(w, padding=(20, 8))
         f.pack(fill="both", expand=True)
         try:
             ins, outs = devices.list_devices()
@@ -463,13 +484,16 @@ class App:
             ttk.Label(ends, text=text, style="Dim.TLabel").grid(row=0, column=i, sticky=side)
         values["stems"] = tk.BooleanVar(value=self.cfg.stems)
         ttk.Checkbutton(f, text="Split songs into parts (applies after a restart)",
-                        variable=values["stems"]).pack(anchor="w", pady=(12, 0))
+                        variable=values["stems"]).pack(anchor="w", pady=(8, 0))
         values["keep"] = tk.BooleanVar(value=self.cfg.keep)
         ttk.Checkbutton(f, text="Press play again if the music pauses while I am away",
-                        variable=values["keep"]).pack(anchor="w", pady=(4, 0))
+                        variable=values["keep"]).pack(anchor="w", pady=(2, 0))
         values["glow"] = tk.BooleanVar(value=self.cfg.glow)
         ttk.Checkbutton(f, text="Glow while songs are mixed, with a new color on every beat",
-                        variable=values["glow"]).pack(anchor="w", pady=(4, 0))
+                        variable=values["glow"]).pack(anchor="w", pady=(2, 0))
+        values["vary"] = tk.BooleanVar(value=self.cfg.vary)
+        ttk.Checkbutton(f, text="Never play the same kind of mix twice in a row",
+                        variable=values["vary"]).pack(anchor="w", pady=(2, 0))
         ttk.Label(f, text="Effects Segue may use").pack(anchor="w", pady=(5, 2))
         grid = ttk.Frame(f)
         grid.pack(fill="x")
@@ -489,6 +513,7 @@ class App:
                 self.media.f.keep = self.cfg.keep
                 self.engine.max_blend, self.engine.random_length = self.cfg.max_blend, self.cfg.random_length
                 self.engine.effects = tuple(k for k in EFFECTS if k not in self.cfg.off)
+                self.engine.vary = self.cfg.vary
             elif self.listener and not self.loading:
                 self.start()
         buttons = ttk.Frame(f)
@@ -506,7 +531,7 @@ class App:
     def _updates(self, f):
         """The part of Settings that gets new versions from GitHub."""
         u = self.updater
-        ttk.Label(f, text="Updates").pack(anchor="w", pady=(14, 2))
+        ttk.Label(f, text="Updates").pack(anchor="w", pady=(10, 2))
         text = ttk.Label(f, style="Dim.TLabel", wraplength=340, justify="left")
         text.pack(anchor="w")
         row = ttk.Frame(f)

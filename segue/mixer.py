@@ -13,7 +13,7 @@ seconds of our head start. `budget` says how much may be spent. Loops cost nothi
 carry on after the first song has ended win time back. Long overlaps come from the first song's
 drums and bass, which play on in a loop under the second song once the rest of the first has ended.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from scipy.ndimage import uniform_filter1d
@@ -69,6 +69,10 @@ LEVEL = {
     "reverse": (0.84, dict(punch=0.3, driven=-0.3, quiet=-0.3)),               # a swell needs a hit to end on
     "wind": (0.72, dict(faster=0.45, punch=0.2, quiet=-0.3)),                   # the new song is the faster one
     "freeze": (0.99, dict(driven=-0.35, fades=-0.1, soft=0.2))}                # a chord to hold, not a beat
+# A style is never used twice in a row, and counts for less if it was used 2, 3 or 4 mixes ago: without that, two
+# styles that suit a playlist take turns. On the 196 measured pairs, put in order so that like follows like,
+# A-B-A-B came up in 3 % of all mixes without any rule, in 10 % with the first rule alone, and in 0.3 % with both.
+COOL = {2: 0.12, 3: 0.06, 4: 0.03}
 MAX_STRETCH = 1.08       # tempo difference that any song can absorb
 MAX_RIDE = 1.26          # with "Tempo ride": each song covers part of the distance
 MAX_RIDE_MIX = 1.16      # the same when the songs could not be split into parts
@@ -133,6 +137,7 @@ class Pair:
     time_left: object = lambda s0: 1e9
     a_stems: tuple = None
     effects: tuple = tuple(EFFECTS)
+    near: dict = field(default_factory=dict)  # styles used lately, and how many mixes ago: 1 is the last one
     leaving: bool = False    # the listener asked to move on
     a_start: int = 0
     a_lo: int = 0
@@ -210,11 +215,25 @@ class Pair:
         return sa, {k: v[:b_need] for k, v in self.b_stems.items()} if b_need else None
 
     def on(self, name):
-        return name in self.effects
+        return name in self.effects and self.near.get(name) != 1
+
+    def cool(self, name):
+        """What a style that was used lately counts for less. Nothing when the head start is short: a loop build,
+        which wins the most back, may then come every other time."""
+        return 0 if self.short else COOL.get(self.near.get(name), 0)
 
     def pick(self, scores):
-        """Styles from most to least suitable for these two songs, whatever was played before."""
-        return sorted((k for k in scores if self.on(k)), key=lambda k: -scores[k])
+        """Styles from most to least suitable for these two songs. Those used lately count for less."""
+        return sorted((k for k in scores if self.on(k)), key=lambda k: self.cool(k) - scores[k])
+
+    def told(self, scores, order):
+        """For the log: the best three, and any that would have won if it had not been used lately."""
+        least, out = scores[order[0]] if order else -9, []
+        for k in order[:3] + [k for k in scores if k not in order[:3] and k in self.effects and scores[k] > least]:
+            n, text = self.near.get(k), f"{k} {scores[k]:.2f}"
+            out.append(f"not {text} twice in a row" if n == 1 else
+                       f"{text} less {self.cool(k):.2f} for {n} mixes ago" if self.cool(k) else text)
+        return ", ".join(out)
 
 
 def make_transition(timeline, listener, a_end, b_start, earliest, budget, **kw):
@@ -230,6 +249,7 @@ def make_transition(timeline, listener, a_end, b_start, earliest, budget, **kw):
     time_left  seconds until a transition starting at a given sample is needed
     a_stems    (first sample, parts) already separated from the end of A, if there was time
     effects    keys of EFFECTS that may be used
+    near       those that the mixes next to this one have, and how many mixes away: see COOL
     leaving    the listener asked to move on: start at `earliest`, and repeat nothing of A
     a_start    first sample of A, so that the song before it is not studied
     Returns None when the best thing to do is leave the audio alone.
@@ -1133,7 +1153,7 @@ def _lay_over(p, gb, ratio, least):
     if not d.ai and p.listener.stem_model is not None:
         detail += ", no time to split the songs"
     return Splice(lay.s0, y, d.src_in, kind, detail, d.pre + int(d.at(n / 2)),
-                  "; ".join([", ".join(f"{k} {scores[k]:.2f}" for k in order[:3])] * bool(order) +
+                  "; ".join([p.told(scores, order)] * bool(p.told(scores, order)) +
                             [f"chords fit {d.fit:.2f}"] * d.ai), d.ticks())
 
 
@@ -1657,7 +1677,7 @@ def _change(p):
     for kind in order:
         s = _wash(p) if kind == "wash" else _freeze(p) if kind == "freeze" else _hit(p, kind, ga, gb, d0)
         if s:
-            s.note = ", ".join(f"{k} {scores[k]:.2f}" for k in order[:3])
+            s.note = p.told(scores, order)
             return s
     return None
 

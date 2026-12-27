@@ -469,6 +469,25 @@ def buttons(a):
     return [b["text"] for b in a.row]
 
 
+def test_play_button_during_the_wait_starts_the_music(window):
+    a, did = window, []
+    a.media.play = lambda: did.append("player")
+    a.engine.start_now, a.engine.hold = lambda: did.append("start"), lambda: did.append("hold")
+    a.engine.resume = lambda **k: did.append("resume")
+    a.engine.state, a.now.status = "buffering", Status("buffering", 30, 240, A, None)
+    a._show()
+    assert a.play["text"] == "Play now" and sum(b.winfo_reqwidth() + 8 for b in a.row) < decks.W - 16
+    a.play.invoke()
+    assert did == ["start"]
+    a.engine.paused = True                                      # the music app stands still as well then
+    a.play.invoke()
+    assert did == ["start", "start", "player"]
+    a.engine.state, a.engine.paused, a.now.status = "playing", False, Status("playing", 30, 240, A, None)
+    a._show()
+    a.play.invoke()
+    assert a.play["text"] == "Pause" and did[3:] == ["hold"]
+
+
 def test_window_shows_the_songs_the_countdown_and_the_progress(window):
     a, m = window, splice()
     a.now.status = Status("playing", 60, 120, A, B, left=74, sure=True, mix=52)
@@ -495,9 +514,19 @@ def test_window_while_it_listens_first_and_when_something_is_missing(window):
     a.now.status = Status("recording", 0, 120, songs=2, seconds=400, whole=True)
     a._show()
     assert a.title["text"] == "2 songs, 6:40 recorded" and "Cancel" in buttons(a) and "Play the mix" in buttons(a)
+    assert a.lead["text"] == ""
+    for seconds, text in ((41000, "about 11.5 more hours"), (5500, "about 1.5 more hours"),
+                          (3000, "about 50 more minutes"), (200, "a few more minutes")):
+        a.now.status.room = seconds
+        a._show()
+        assert f"Room for {text}" in a.lead["text"]
     assert a.stage.decks.songs[a.stage.decks.live] is B and "RECORDING" in [r["text"] for r in a.stage.roles]
     wide = sum(b.winfo_reqwidth() for b in a.row) + 8 * (len(a.row) - 1)
     assert wide <= decks.W - 30                                 # all seven fit side by side
+    a.engine.state = "playing"
+    a.now.status = Status("paused", 400, 120, B, C, songs=2, seconds=400, whole=True, ready=True)
+    a._show()
+    assert a.state["text"] == "The mix is ready" and "Press Play" in a.how["text"] and a.play["text"] == "Play"
     a.io, a.problem = None, "cable"
     a._show()
     assert buttons(a) == ["Get VB-CABLE", "Try again", "Settings"] and a.title["text"] == "Setup needed"
@@ -538,6 +567,27 @@ def test_length_of_the_mixes_can_be_left_to_chance(window, monkeypatch):
         said["Save"].invoke()
         assert window.cfg.random_length == window.engine.random_length == on
         assert window.engine.max_blend == 30                        # the slider is remembered
+
+
+def test_repeats_can_be_allowed_in_settings(window, monkeypatch):
+    monkeypatch.setattr(ui.devices, "list_devices", lambda: ({"CABLE Output": 1}, {"Speakers": 2}))
+    monkeypatch.setattr(ui.devices, "default_output", lambda: "Speakers")
+    monkeypatch.setattr(type(window.cfg), "save", lambda self: None)
+    window.io.level, window.engine.whole = 1.0, True
+    assert window.cfg.vary                                          # on unless the listener wants it off
+
+    def parts(w):
+        return [w] + [x for c in w.winfo_children() for x in parts(c)]
+    for on in (False, True):
+        w = window.settings()
+        w.withdraw()
+        w.update_idletasks()
+        # has to fit a laptop with 768 lines, between the title bar and the taskbar
+        assert w.winfo_reqheight() <= 688 * w.winfo_fpixels("1i") / 96
+        said = {str(x["text"]): x for x in parts(w) if x.winfo_class() in ("TButton", "TCheckbutton")}
+        said["Never play the same kind of mix twice in a row"].invoke()
+        said["Save"].invoke()
+        assert window.cfg.vary == window.engine.vary == on
 
 
 def test_a_picture_that_fails_does_not_stop_the_window(window, monkeypatch):
