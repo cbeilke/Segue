@@ -245,11 +245,22 @@ def test_song_that_was_skipped_at_once_is_left_out():
 
 
 def test_recording_ends_when_memory_runs_low(monkeypatch):
+    s = Whole([song(120, bars=60)])
+    s.record(10 * SR)
+    monkeypatch.setattr(engine, "memory_left", lambda: 2e9)
+    s.record(20 * SR)
+    monkeypatch.setattr(engine, "memory_left", lambda: 9e9)     # another program needed it for a while only
+    s.step()
+    monkeypatch.setattr(engine, "memory_left", lambda: 2e9)
+    s.record(80 * SR)
+    assert s.e.state == "recording"
+    s.record(82 * SR)
+    assert s.e.state != "recording" and s.stopped               # but it has been low for a minute now
     s = Whole([song(120, bars=40)])
     s.record(30 * SR)
-    monkeypatch.setattr(engine, "memory_left", lambda: 1e9)
+    monkeypatch.setattr(engine, "memory_left", lambda: 0.5e9)
     s.step()
-    assert s.e.state != "recording" and s.stopped
+    assert s.e.state != "recording" and s.stopped               # next to nothing is left
     assert whole.memory_left() is None or whole.memory_left() > 0
 
 

@@ -98,11 +98,21 @@ class Splice:
     detail: str = ""
     b_at: int = 0        # sample within `audio` at which the new song takes over
     note: str = ""       # what decided between the styles, for the log
+    beats: tuple = ()    # samples within `audio` at which a beat falls, for the window
 
     @property
     def drain(self):
         """Head start used up, in samples. Negative when the transition gains some."""
         return self.src_in - self.src_out - len(self.audio)
+
+
+def ticks(grid, zero, start, stop):
+    """Samples from `start` to `stop` of a mix at which beats of a song fall. zero: the sample at which second
+    0 of its beat grid lies. Nothing without a grid."""
+    if grid is None or stop <= start:
+        return np.zeros(0)
+    k = np.arange(np.ceil(grid.index((start - zero) / SR) - 0.01), np.floor(grid.index((stop - zero) / SR) - 0.01) + 1)
+    return zero + grid.at(k) * SR
 
 
 @dataclass
@@ -888,6 +898,12 @@ class Desk:
         self.clash = fit.get(self.shift, 1) < CLASH
         self.fit = fit.get(self.shift, 0.5)
 
+    def ticks(self):
+        """Samples of the whole mix at which a beat falls, past the overlap at B's own tempo."""
+        grid = self.lay.out * SR
+        step = grid[-1] - grid[-2]
+        return np.concatenate([grid, np.arange(grid[-1] + step, self.pre + self.total, step)])
+
     # -- helpers for the styles --
     def at(self, bar):
         """Output sample of a position in bars; past the end, at B's own tempo."""
@@ -999,7 +1015,7 @@ def _beat_first(p, gb, ratio):
     order = p.pick({"parts": 1.0, "filter": 0.85 + 0.3 * (drums and full)})
     y = _seeded(d, order[0])
     detail = f"{EFFECTS[order[0]]}, new beat first, {lay.take} bars, {p.ga.bpm:.0f} to {gb.bpm:.0f} BPM"
-    return Splice(lay.s0, y, d.src_in, order[0], detail, d.pre + int(d.at(lay.enter)))
+    return Splice(lay.s0, y, d.src_in, order[0], detail, d.pre + int(d.at(lay.enter)), beats=d.ticks())
 
 
 def _seeded(d, kind):
@@ -1114,7 +1130,7 @@ def _lay_over(p, gb, ratio, least):
         detail += ", no time to split the songs"
     return Splice(lay.s0, y, d.src_in, kind, detail, d.pre + int(d.at(n / 2)),
                   "; ".join([", ".join(f"{k} {scores[k]:.2f}" for k in order[:3])] * bool(order) +
-                            [f"chords fit {d.fit:.2f}"] * d.ai))
+                            [f"chords fit {d.fit:.2f}"] * d.ai), d.ticks())
 
 
 def _blend(d):
@@ -1767,7 +1783,14 @@ def _hit(p, kind, ga, gb, d0, may_hold=True):
     detail = EFFECTS[kind] + (f", {ga.bpm:.0f} to {gb.bpm:.0f} BPM" if ga and gb else "")
     if hold:
         detail += f", last 2 bars played {hold + 1}x"
-    return Splice(s0, y, p.b_start + d0 + tail, kind, detail, n)
+    old = ticks(ga, p.a_lo - s0, 0, keep)
+    old = np.concatenate([old + i * keep for i in range(hold + 1)])
+    if kind == "build":           # the beats of the bar that the roll has taken the place of come faster
+        roll = np.interp(np.arange(2 * m), np.concatenate([[0], np.cumsum(pattern)]), edges)
+        old = np.concatenate([old[old < n - r_len - fade], n - r_len + roll])
+    still = pause + stop if kind in ("brake", "spin") else 0
+    beats = np.concatenate([old[old < n - still - 0.4 * per_a * SR], ticks(gb, n - d0, n, d.total)])
+    return Splice(s0, y, p.b_start + d0 + tail, kind, detail, n, beats=beats)
 
 
 def _with_new_song(p, d, dry, at, d0, tail):
@@ -1839,7 +1862,9 @@ def _wash(p):
     detail = f"Reverb wash, {(over + tail) / SR:.0f} s"
     if shift:
         detail += f", key shifted {shift:+d}"
-    return Splice(s0, y, p.b_start + over + tail, "wash", detail, pre)
+    beats = np.concatenate([ticks(p.ga if p.steady(p.ga) else None, p.a_lo - s0, 0, pre - 2 * SR),
+                            ticks(p.gb if p.steady(p.gb) else None, pre - over, pre, total)])
+    return Splice(s0, y, p.b_start + over + tail, "wash", detail, pre, beats=beats)
 
 
 def _freeze(p):
@@ -1871,7 +1896,9 @@ def _freeze(p):
     y[pre:] += b * np.interp(np.arange(tail), [0, 3 * SR], [0.5, 1])[:, None].astype(np.float32)
     y = limit(y)
     y[-SR // 10:] = b[-SR // 10:]
-    return Splice(s0, y, p.b_start + tail, "freeze", f"Freeze, {hold / SR:.0f} s", pre)
+    beats = np.concatenate([ticks(p.ga if p.steady(p.ga) else None, p.a_lo - s0, 0, pre - rise),
+                            ticks(p.gb if p.steady(p.gb) else None, pre, pre + SR, pre + tail)])
+    return Splice(s0, y, p.b_start + tail, "freeze", f"Freeze, {hold / SR:.0f} s", pre, beats=beats)
 
 
 # --- nothing else fits ---------------------------------------------------------------------------

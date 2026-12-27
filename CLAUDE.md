@@ -2,7 +2,7 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a0.26 (alpha 26)**, built on
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.00 (alpha 28)**, built on
 2026-12-26. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
@@ -13,7 +13,7 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
 - The mixing must be clearly more than the crossfade Apple Music already has: reverb, delay, loops,
   pitch changes and more, with the AI running on an NVIDIA card where there is one.
 - Overlap songs as much as possible. Pausing must let the head start catch up.
-- Version numbers look like `a0.5 (alpha 5)`.
+- Version numbers look like `a0.5 (alpha 5)`. After a0.27 came a1.00 (alpha 28), for the new window.
 - Updates are patches, with no need to uninstall and reinstall. Settings survive updates.
 - A real Windows installer, with an uninstaller in Installed apps. No .bat files.
 - Some networks block downloads, so failed downloads must be handled well.
@@ -21,7 +21,7 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
 ## Not verified yet: start here
 
 1. **How do the styles sound?** They were checked by measurement only: beats, levels, peaks, seams.
-   Listen to each style (its name is shown under the next song's title) and note what sounds bad.
+   Listen to each style (its name is shown under the decks) and note what sounds bad.
 2. **The four styles of a0.19** (`_swap`, `_chop`, `_riser`, `_spin`) and the new choice of style. A listener
    liked the first of each, and the new echo out. They have been heard once each, so keep listening.
 3. **The ten styles of a0.22** (`_dive`, `_jet`, `_gate`, `_half`, `_breakdown`, `_phone`, `_scratch`, and
@@ -34,8 +34,13 @@ Music or a way to hear the result. a0.5 was built and tested on Windows 11 with 
    or to go.
 4. **Drop to drop since a0.18**: that a new song's drop must be as strong as the old one's was measured on
    recorded songs only. Listen for a next song that enters on its verse instead of its drop.
-5. **From the mix into live music** (a0.25) and the wait after an interruption (`WAITS`, a0.26) have run with a
-   simulated player only. The log says whether the real one started again.
+5. **From the mix into live music** (a0.25) has worked once with YouTube Music in Chrome: the player started again
+   160 s before the end, where the recording had stopped, and live music followed without a dropout in the log. The
+   wait after an interruption (`WAITS`, a0.26) has run with a simulated player only. Pressing play when a
+   player pauses by itself (a0.27) was tried once with YouTube Music in Chrome, paused by a script after 315 s without
+   input, and it played again within a second. Whether that gets past a "Continue watching?" message is not known.
+6. **The window of a1.00** was seen with a simulated engine only. Not checked with real music: whether the glow
+   goes with the beat as it is heard, and covers from Apple Music (YouTube Music in Chrome gives them).
 
 Reviewed live: a0.18 played 24 changes in a row with EDM mode off (19 part swaps, 3 filter sweeps, 2
 effects). The head start went from 240 s to about 80 s in the first hour and then held at 70 to 80 s.
@@ -60,7 +65,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 774 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 852 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -93,7 +98,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a0.26 dist/Segue-a0.26-Setup.exe dist/Segue-a0.26-Patch.exe "docs/How to use Segue.pdf" --title "Segue a0.26 (alpha 26)"
+    gh release create a1.00 dist/Segue-a1.00-Setup.exe dist/Segue-a1.00-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.00 (alpha 28)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -116,6 +121,9 @@ damaged file, not a hijacked GitHub account, because nothing is signed.
 | `segue/devices.py` | Sound devices and streams (WASAPI) |
 | `segue/update.py` | Looks for a newer release on GitHub, downloads its Patch and starts it with `/UPDATE`, which waits for the app to close and opens it again |
 | `segue/ui.py`, `settings.py`, `check.py` | Window, settings, "Check Segue setup" |
+| `segue/decks.py` | Which song lies on which record deck, and all pictures of the decks (numpy only) |
+| `segue/stage.py` | Draws and moves the decks on the canvas of the window: records, arms, crossfader, glow, mouse |
+| `segue/covers.py` | Decodes album covers with GDI+, by ctypes |
 | `docs/` | The guide for listeners: `guide.html`, and the PDF printed from it |
 | `installer/` | NSIS script, `Segue.exe` host (`launcher.c`), the package download during Setup (`packages.py`) |
 | `tests/sim.py` | Synthetic songs with known beats, and a virtual-time run of the engine |
@@ -157,7 +165,8 @@ Ideas that explain most of the code:
 - **Listen first** (`Engine.whole`, `whole.py`): an engine of its own, with a `Record` in place of the
   `Timeline`. States: `recording` (silent), `planning`, `playing`. `route` picks the drops for all changes together, `mix_drops` and `_prepare` make
   the mixes. While the mix plays, what the player does is ignored. 16 bits per sample, 0.7 GB per hour,
-  in memory only.
+  in memory only. A recording ends when less than `KEEP_FREE` has been left for a minute (`Engine._full`). Up to a0.27
+  a moment was enough: eleven test workers beside a real recording ended it after 31 minutes.
 - **From the mix into live music** (`Engine._go_live`, `_rejoin`, `_join`, since a0.25): when what is left of the
   mix is worth one head start, not counting what planned overlaps still use up, the same engine drops `whole`,
   captures again behind the recording (`joint`) and asks the player to go on (`on_live`, `MediaSession.listen`).
@@ -173,6 +182,24 @@ Ideas that explain most of the code:
   queue: the 12 s that were stored were played, and 10 s of head start were left for good, too little for any
   mix. Now nothing is played or planned for 20 s after that; `Status.rest` counts them down in the window.
   Once music has been heard, an ending is played out at once as before.
+- **A player that pauses by itself** (`Follower._by_itself`, `Engine.stall`, since a0.27): a listener saw both Apple
+  Music and YouTube Music stop after about two to three hours with nobody at the PC. When a player pauses in
+  the middle of a song and Windows has seen no mouse or keyboard for `AWAY` seconds, it is asked to go on, up to
+  `PRESSES` times. Meanwhile the capture is closed and the head start plays on, so nothing is heard of it. A
+  pause within `SETTLED` seconds after that is respected: it may come from headphones. Not covered: a stop
+  between two songs, which looks like the end of the playlist, and a pause while the PC is used for
+  something else. No mouse is moved, because a page only sees what happens inside it. The log says where in the
+  song each stop was and how long nobody had been there.
+- **The window** (`stage.py`, `decks.py`, since a1.00): the listener asked for two records that take turns and a glow
+  over the whole window that pulses to the beat of a mix, with the progress bar and the countdown kept. One canvas
+  holds everything. Its pictures are painted ahead on a thread of their own (72 of each label, 16 steps of the
+  glow), and a tick only swaps them: 1 ms while a record turns, 4 to 6 ms with the glow, 40 times a second, less
+  often beside a full-screen game, not at all when minimized. A thread that needs Python every 20 ms, as the sound
+  does, was as punctual with the window moving as without it (0.6 ms late at worst). `Splice.beats` has the beats
+  of each mix, `Status.mixing` and `into` where it is, and `AudioIO.behind` how far the ears are behind the engine.
+  Beats faster than 176 a minute light up every other time, so that it never flashes more than three times a
+  second. Covers come from the media session and stay in memory. A browser first shows the one of the song before
+  (`media.LOOKS`). Tests share one main window per process: Windows sometimes fails to load Tk a second time.
 - **The log on sound** (`devices.Watch`, since a0.25): dropouts, music lost on the way in, a device that stops
   calling, and a line per hour and at the end. The callbacks only count; the feed thread writes. A log without
   "Segue closed" at the end means that Segue was ended from outside or crashed.
@@ -184,6 +211,10 @@ Ideas that explain most of the code:
   about one tempo, hardly any in a mixed playlist (at 12 dB it was one in 60 changes at 140 BPM). Of 14 pairs
   that passed `fit`, `mix_drops` made 11 and refused 3 for their chords. None has been heard yet. The old song is past its middle and was heard for 90 s, the new one is entered before its middle.
   Everything else is an ordinary change. Album tracks without a gap are left alone.
+  Since a0.27 the rhythm counts too (`drops.kicks`, `SURE_KICKS`), after a listener said of one from 140 to 136
+  BPM that the drops "didnt work super well together". That a half-time drop met a kick on every beat there is a
+  guess, because the audio was gone. On 48 real songs the rule refuses 69 of 380 pairs that passed before, such
+  as dubstep into house. The log gives kicks, rise and chords of each such mix, to compare with what is heard.
 - A new song's drop has to be about as strong as the old one's (`drops.weaker`). As long as only a quiet
   opening has been heard, the bass that joins the verse looks like a drop.
 - **Drop to drop** (`Engine.hunt`, `drops.py`): on the button, or in EDM mode. A drop of this song is looked for
@@ -211,7 +242,7 @@ Ideas that explain most of the code:
   as a backwards reverb into the bar line), `wind` (A's last bar speeds up, to B's tempo if that is within
   reach; `_faster` counts double time as the same pulse) and `_freeze` (A's last chord held by a phase
   vocoder, without the drums; it declines an ending that has faded away). `tests/test_ten.py` says what each
-  must do. Settings lists them four across, or the window is too tall for a small laptop.
+  must do. Settings lists them five across, or the window is too tall for a small laptop.
 - **Chords that clash** (`Desk.clash`): B's chords wait until A's are gone. With much head start A used to
   play as recorded for the whole overlap, so the styles in `WAITING` kept B silent until bar 18 of 24 and
   its first 31 s were lost; the listener called one of those "a bad mix". Since a0.23 A plays to its end, B

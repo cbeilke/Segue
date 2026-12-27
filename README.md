@@ -1,4 +1,36 @@
-# Segue a0.26 (alpha 26)
+# Segue a1.00 (alpha 28)
+
+## The two-minute pitch
+
+You know the moment. The song is great, everybody is in it, and then it ends. Two seconds of nothing, and
+the next one starts from zero. Streaming gave us every song there is, and left a gap after each of them.
+
+A DJ would never let that happen. A DJ hears the next record before you do, finds the spot where the two
+belong together, and makes the change the best part of the night.
+
+**Segue puts that DJ on your PC.** Play what you like in Apple Music, YouTube Music, Spotify or almost any other
+music app on Windows. Segue listens a minute or more ahead of you. It finds the beat, the chords and the drops,
+takes each song apart into drums, bass, vocals and the rest, and mixes it into the next one.
+
+This is not a crossfade. There are twenty transitions, from a bass swap to a filter sweep to a scratch into the
+first beat, and the two songs decide which one they get. The tempo glides from one to the other. You prepare no
+playlist, load no files and learn no software.
+
+Is it a dance music night? Segue can run the build-up of one song straight into the drop of the next. Do you
+have a playlist ready? Let Segue *listen first*, and it plans the whole set, knowing every song in it.
+
+And you can watch it work. Two records lie side by side. One turns while its song plays. The other waits with
+the next song, starts to turn when the mix begins, and the whole window glows to the beat until the change is
+done. Then the song after that lands on the free deck, and it goes on.
+
+All of it happens on your own PC. There is no account, and no audio is saved or uploaded.
+
+It is an alpha, so now and then it will surprise you. But press play once, let two songs meet, and the
+silence between songs will never sound normal again.
+
+![Two records on their decks during a mix. The one on the left is playing, the next one is coming in, and the window glows in the colors of both covers](docs/window.png)
+
+## What it does
 
 DJ-style transitions for Apple Music, YouTube Music, Spotify and other music apps on Windows. Segue
 sits between the music app and your speakers. It listens a minute or more ahead of you, works out where
@@ -10,7 +42,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a0.26-Setup.exe** from
+1. Download **Segue-a1.00-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -31,7 +63,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
   *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a0.26-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.00-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -41,6 +73,12 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 
 Open Segue, then play an album or playlist. After the head start, music begins. The top right corner counts
 down what is left of the song and, once the next mix is planned, when it starts.
+
+The window shows two decks. The record of the song you hear turns, with its cover on the label, and the needle moves
+inwards as the song goes on. The next song waits on the other deck. It starts to turn when the mix begins, and
+until the mix is over the window glows to the beat, in the colors of both covers. Then the song after that takes the
+place of the old one. Click the record that turns to pause. Click the one that waits, or push the crossfader over
+to it, for *Mix to next*. The bottom line says what the thing under the mouse does.
 
 Segue follows whichever app plays into the cable, so there is nothing to choose:
 - **Apple Music, Spotify and the YouTube Music desktop app** each have their own output device.
@@ -66,7 +104,7 @@ Segue follows whichever app plays into the cable, so there is nothing to choose:
   Because Segue knows every song by then, no drop comes too late, and it picks the drops that go together
   best. The mix starts when the playlist ends or when you press *Play the mix*. With EDM mode off, the
   songs are played whole, except where two of them clearly suit a drop to drop mix: strong drops in both,
-  chords that fit, tempos within 10%, and most of both songs still to be heard. An hour takes about 0.7 GB
+  chords and rhythms that fit, tempos within 10%, and most of both songs still to be heard. An hour takes about 0.7 GB
   of memory. Nothing is written to disk, and closing Segue forgets it.
   Shortly before the mix ends, Segue starts your music app again and listens ahead, so that the last song
   is mixed into whatever plays next. A song that was cut off by *Play the mix* goes on where it stopped.
@@ -136,6 +174,11 @@ again. When there is no time to split two songs, Segue still uses the effects, o
 - **Transition length**: a slider from Short (about 8 seconds) through Medium (24) to Long (40). Long
   works best with a head start of 90 seconds or more.
 - **Split songs into parts**: uses the Demucs model, an 84 MB download the first time Segue opens.
+- **Press play again if the music pauses while I am away**: some music services pause after hours without
+  anyone at the PC. If nobody has used the mouse or keyboard for five minutes, Segue asks the app to go on, up
+  to three times. If it pauses again within a minute, Segue leaves it alone.
+- **Glow to the beat while songs are mixed**: never more than three pulses a second. Switch it off if you do not
+  want a window that flashes.
 - **Effects Segue may use**: untick any that you do not like.
 - **Updates**: Segue contacts GitHub only when you press *Check for updates*.
 
@@ -143,6 +186,12 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a1.00**: a new window with two turning records, the song that plays and the one up next, with their covers. While
+  they are mixed, the window glows to the beat. The records and the crossfader can be used with the mouse.
+  *Listen first* no longer ends a recording when the PC is short of memory for a moment only.
+- **a0.27**: Segue presses play again when the music app pauses by itself in the middle of a song and nobody has
+  used the PC for five minutes, as music services do after some hours. It can be switched off in Settings.
+  *Listen first* no longer mixes drop to drop between songs with a kick on every beat and songs in half time.
 - **a0.26**: when the music stops while Segue is still getting ahead, such as when you pick another song, Segue
   waits 20 seconds for it to go on and keeps filling the head start. Before, it played the few seconds it had
   at once, and the songs after that could not be mixed until you paused.

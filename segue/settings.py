@@ -15,6 +15,8 @@ class Settings:
     max_blend: int = 24   # longest overlap in seconds, 8 (short) to 40 (long)
     stems: bool = True
     edm: bool = False     # look for drop to drop mixes without being asked
+    keep: bool = True     # press play again when the music pauses by itself while nobody is at the PC
+    glow: bool = True     # the window glows to the beat of a mix
     off: list = field(default_factory=list)  # effects that are switched off; new ones start on
 
     @classmethod

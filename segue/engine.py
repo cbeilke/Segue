@@ -18,7 +18,7 @@ from .analysis import find_boundary
 from .drops import EARLIEST, listen_for_drops, mix_drops, strength, weaker
 from .mixer import B_WINDOW, EFFECTS, Splice, make_transition
 from .timeline import Timeline
-from .whole import HEARD, KEEP_FREE, Record, Song, memory_left, route, study
+from .whole import HEARD, KEEP_FREE, Record, Song, memory_left, route, study, why
 
 log = logging.getLogger("segue")
 SILENCE = 2e-4
@@ -105,6 +105,9 @@ class Status:
     sure: bool = False       # it is planned, and not just what is left of the song by the player's clock
     mix: float = None        # seconds until the mix starts, 0 while it plays, None if none is planned
     wait: float = 0.0        # seconds of the next song still to be heard before its mix can be planned
+    mixing: Splice = None    # the mix that is heard
+    into: int = 0            # samples of it that have been
+    through: float = None    # how much of the song `now` has been heard, 0 to 1, if that is known
     rest: float = 0.0        # the music stopped while the head start was filling: seconds it may take to go on
 
 
@@ -129,6 +132,7 @@ class Engine:
         self.state = "recording" if whole else "waiting"
         self.over = False          # a recorded mix has been played to its end
         self.done = None           # samples of silence since the last song of a recording ended
+        self.tight = None          # where in a recording the memory began to be low
         self.broken = False        # a recording stopped in the middle of a song that may still go on
         self.closing = None        # sample up to which it waits for the player to stop
         self.joint = None          # sample at which live music follows a recorded mix
@@ -261,6 +265,19 @@ class Engine:
                 if not self.gate:
                     self.tl.drop_trailing_silence(2.0, self.p)
                 self.gate = True
+
+    def stall(self):
+        """The player has paused in the middle of a song by itself, and is about to be asked to go on. Until
+        then the silence is left out, and what is stored plays on. False when it was meant to stop."""
+        with self.lock:
+            if self.paused or self.ended or self.asked_at is not None or self.closing is not None or \
+                    self._silent() or self.whole and self.state != "recording":
+                return False
+            if not self.gate:
+                planned = self.pending + ([self.splice] if self.splice is not None else [])
+                self.tl.drop_trailing_silence(6.0, max([self.p] + [s.src_in for s in planned]))
+            self.gate = True
+            return True
 
     def resume(self, keep_ended=False):
         with self.lock:
@@ -502,15 +519,25 @@ class Engine:
             self._separate_early()
         self._try_skip()
 
+    def _full(self):
+        """Whether a recording has to end for want of memory. Other programs may take a lot of it for a moment
+        only, so a lack has to last for a minute, unless there is next to nothing left."""
+        left = memory_left()
+        if left is None or left >= KEEP_FREE:
+            self.tight = None
+            return False
+        if self.tight is None:
+            self.tight = self.tl.head
+            log.info("memory is low: %.1f GB left", left / 1e9)
+        return left < KEEP_FREE / 4 or self.tl.head - self.tight > 60 * SR
+
     def _tick_whole(self):
         """One step of recording everything first, or of playing the mix of it."""
         if self.state == "recording":
             self._locate_all()
             if self._study_one():
                 return
-            left = memory_left()
-            if (self.done or 0) > ENDED * SR or self.tl.head > self.tl.cap - 30 * SR or \
-                    left is not None and left < KEEP_FREE:
+            if (self.done or 0) > ENDED * SR or self.tl.head > self.tl.cap - 30 * SR or self._full():
                 self.play_mix("the music has ended" if self.done else "there is no room for more")
         elif self.state == "planning":
             self._locate_all()
@@ -655,8 +682,8 @@ class Engine:
             self.pending.sort(key=lambda s: s.src_out)
             t.state, t.how, t.dropped, t.entry = "done", s.detail, True, new.at
         log.info("%s -> %s: %s (listened first; %.0f s of the old song heard, the new one from %.0f s; "
-                 "took %.1f s)", prev.title, t.title, t.how, (old.at - prev.entry) / SR,
-                 (new.at - t.start) / SR, time.monotonic() - began)
+                 "%s; took %.1f s)", prev.title, t.title, t.how, (old.at - prev.entry) / SR,
+                 (new.at - t.start) / SR, why(old, new), time.monotonic() - began)
 
     def _hunt_unasked(self):
         """EDM mode: look for a drop in the song that plays, once there is enough head start for it."""
@@ -963,9 +990,13 @@ class Engine:
                 elif nxt is None:
                     nxt = t
             state = "paused" if self.paused else self.state
+            left, sure, mix = self._countdown(now, nxt)
+            s = self.splice if self.splice is not None and self.splice.kind not in ("join", "skip") else None
+            done = pos - now.start + (self.splice_pos if s and self.splice_pos < s.b_at else 0) if now else 0
             return Status(state, self.lead / SR, self.target / SR, now, nxt, self.filling,
                           self.songs or len(self.tracks), self.tl.head / SR, self.whole,
-                          *self._countdown(now, nxt), self._hearing(nxt),
+                          left, sure, mix, self._hearing(nxt), s, self.splice_pos if s else 0,
+                          max(0.0, min(1.0, done / (done + left * SR))) if left and done > 0 else None,
                           max(0.0, WAITS - self.waited / SR) if self._may_return() and self.lead > 0 else 0.0)
 
     def _hearing(self, nxt):

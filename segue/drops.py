@@ -88,6 +88,32 @@ def weaker(new, old):
     return new is not None and old is not None and (old[0] - new[0] > 6 or old[1] - new[1] > 5)
 
 
+def kicks(tl, drop, end, period):
+    """How much the bass drum of a drop repeats from one beat to the next: 0.5 to 0.8 with a kick on every
+    beat, as in house, and mostly below 0.2 where the beat is broken or in half time, as in dubstep or trap.
+    Measured on 101 drops. None when too little of the drop is stored."""
+    while 60 / period < 88:
+        period /= 2
+    while 60 / period > 176:
+        period *= 2
+    x, hop = tl.get(drop, min(end, drop + int(32 * period * SR))), SR // 100
+    if len(x) < 20 * period * SR:
+        return None
+    e = np.sqrt((fx.band(x, 35, 120).astype(float) ** 2).mean(1))
+    e = e[:len(e) // hop * hop].reshape(-1, hop).mean(1)
+    if e.max() < 1e-4:
+        return None
+    hits = np.maximum(0, np.diff(np.log(e / e.max() + 0.05), prepend=np.log(e[0] / e.max() + 0.05)))
+    hits = np.convolve(hits, np.hanning(7), "same")
+    hits -= hits.mean()
+    best = -1.0
+    for lag in period * 100 + np.arange(-2, 2.1, 0.5):  # the tempo is not known to the last digit
+        i = np.arange(len(hits) - int(np.ceil(lag)) - 1)
+        a, b = hits[i], np.interp(i + lag, np.arange(len(hits)), hits)
+        best = max(best, float((a * b).sum() / np.sqrt((a * a).sum() * (b * b).sum() + 1e-12)))
+    return best
+
+
 def _attack(low, at, period):
     """Second at which the first bass note of a drop starts, near a beat."""
     a, b = max(0, int(at - 0.3 * period * SR)), int(at + 0.4 * period * SR)
@@ -214,4 +240,5 @@ def mix_drops(tl, listener, a_start, a_drop, a_end, b_start, b_drop, earliest, k
     y[n:] += post
     y = fx.limit(y)
     y[-SR // 10:] = post[-SR // 10:]
-    return Splice(s0, y, src_in, "drop", detail, n)
+    beats = np.concatenate([out[:-1], n + tb(np.arange(after)) - b_drop])
+    return Splice(s0, y, src_in, "drop", detail, n, beats=beats)

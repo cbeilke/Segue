@@ -96,7 +96,7 @@ def test_the_log_says_why_a_recording_or_a_mix_ended(app, said, monkeypatch):  #
     app.engine.whole, app.engine.state = True, "playing"
     app.listen_first()
     assert any(t.startswith("mix ended by the listener") for t in said()) and not app.engine.whole
-    app.root = SimpleNamespace(destroy=lambda: None)
+    app.root, app.stage = SimpleNamespace(destroy=lambda: None), SimpleNamespace(close=lambda: None)
     app.close()
     assert "Segue closed by the listener" in said()
 

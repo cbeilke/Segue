@@ -7,6 +7,7 @@ import pytest
 
 from sim import song
 from segue import SR, engine, ui
+from segue.decks import Decks
 from segue.engine import Engine
 from segue.media import PAUSED, PLAYING, Follower
 from test_drops import Drums
@@ -125,12 +126,16 @@ def test_the_window_says_what_it_waits_for(monkeypatch):
     p = Player(monkeypatch).run(30, A, "A")
     a = ui.App.__new__(ui.App)
     for name in ("left", "hardware", "help", "play", "skip", "drop", "bar", "next", "how", "lead", "artist", "state",
-                 "title", "note", "first", "cancel", "about"):
+                 "title", "note", "first", "cancel", "about", "edm", "setup", "canvas"):
         setattr(a, name, Widget())
+    shown = []
+    a.stage = SimpleNamespace(decks=Decks(), show=lambda now=None, *rest: shown.append(now))
+    a.hint, a.bar_at, a._arrange = "", 0, lambda *buttons: None
     a.engine, a.io, a.media = p.e, SimpleNamespace(level=1), SimpleNamespace(error="", f=p.f, elsewhere="")
     a.listener, a.loading, a.problem = SimpleNamespace(hardware="", notes=[]), "", ""
     a._show()
-    assert a.title["text"].startswith("Music starts in 30") and a.artist["text"] == "Listening ahead to A"
+    assert a.title["text"].startswith("Music starts in 30") and a.artist["text"] == "Listening ahead"
+    assert shown[-1].title == "A"                               # it lies on a deck already
     p.run(10, there=False)
     a._show()
     assert a.title["text"] == "The music has stopped"

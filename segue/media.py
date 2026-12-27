@@ -2,12 +2,13 @@
 system service that drives the volume flyout and the media keys. Apps that do not take part in it are
 followed by ear."""
 import asyncio
+import ctypes
 import logging
 import re
 import threading
 import time
 
-from . import cable
+from . import cable, covers
 
 log = logging.getLogger("segue")
 PLAYING, PAUSED = 4, 5
@@ -18,6 +19,24 @@ HASHES = {"308046b0af4a39cb": "firefox"}
 # What a browser shows as the artist until the page has said what is playing
 PAGE = re.compile(r"(https?://)?([\w-]+\.)+(com|net|org|tv|fm|io|app)/?", re.I)
 GAP, SHORTEST = 1.0, 45.0  # without titles: silence between two songs, and the least from one to the next
+
+AWAY = 300        # seconds without mouse or keyboard after which a pause was not made by a person here
+LOOKS = 1, 4, 12  # seconds into a song at which its cover is asked for: browsers show the one before at first
+PRESSES = 3       # how often a player that paused by itself is asked to go on, five seconds apart
+SETTLED = 60      # one that pauses again within this many seconds is left alone
+
+
+def untouched():
+    """Seconds since the mouse or the keyboard of this PC was last used, 0 when Windows does not say."""
+    class Last(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint), ("at", ctypes.c_uint)]
+    try:
+        last = Last(ctypes.sizeof(Last))
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+            return 0.0
+        return ((ctypes.windll.kernel32.GetTickCount() - last.at) & 0xFFFFFFFF) / 1000  # it wraps around
+    except (AttributeError, OSError):
+        return 0.0
 
 
 def _plain(name):
@@ -73,8 +92,13 @@ def split_artist(artist, album):
 class Follower:
     """Turns a stream of media-session snapshots into engine calls. No Windows code in here."""
 
-    def __init__(self, engine):
+    def __init__(self, engine, keep=False):
         self.e = engine
+        self.keep = keep         # ask a player that pauses by itself to go on
+        self.nobody = lambda: 0.0    # seconds since somebody has used the PC
+        self.go_on = lambda: None    # presses play in the player
+        self.asking = None       # (since when it is asked to go on, how often it was)
+        self.again = None        # when it last did
         self.song = None
         self.playing = None
         self.left_at = None      # (seconds left in the song, when that was observed)
@@ -88,16 +112,17 @@ class Follower:
 
     def expect(self, playing, now):
         self.playing, self.pause_seen, self.expect_until = playing, None, now + 2.0
+        self.asking = None
 
     def join(self):
         """What plays from now on follows a recorded mix. The song is reported again, once it plays."""
-        self.left_at = self.clock = self.before = self.page_at = self.pause_seen = None
+        self.left_at = self.clock = self.before = self.page_at = self.pause_seen = self.asking = None
         self.song, self.joining = None, True
         self.gap, self.began = True, None
 
     def switch(self):
         """Another app is followed from now on. What was known about the time left is of no use."""
-        self.left_at = self.clock = self.before = self.page_at = self.pause_seen = None
+        self.left_at = self.clock = self.before = self.page_at = self.pause_seen = self.asking = None
         self.expect_until, self.gap = 0, True
 
     def _left(self, now):
@@ -123,8 +148,8 @@ class Follower:
         songs, so nothing is made of that until it has been silent for a while."""
         quiet = self.e.quiet_for()
         self.gap = self.gap or quiet >= GAP
-        if self.playing and quiet >= 3:
-            self.playing = False
+        if self.playing and (quiet >= 3 or self.asking):
+            self.playing, self.asking = False, None
             log.info("the music app is gone")
             self.e.finish()
 
@@ -146,6 +171,44 @@ class Follower:
                 self.count, self.began = self.count + 1, now
                 self.song = f"Song {self.count}", program
                 self.e.track(*self.song)
+
+    def _where(self):
+        """For the log: where in the song the music stopped, and whether somebody was there."""
+        text = ""
+        if self.clock:
+            at, length, seen = self.clock
+            text = f", {min(length, at + max(0, (self.pause_seen or seen) - seen)):.0f} s into a song of {length:.0f} s"
+        away = self.nobody()
+        return text + (f", nobody at the PC for {away / 60:.0f} min" if away >= 60 else "")
+
+    def _by_itself(self, now):
+        """Music services pause when they have seen nobody for some hours. A pause that nobody at the PC
+        can have made is taken for one of those, and the player is asked to go on."""
+        if not self.keep or self.nobody() < AWAY:
+            return False
+        if self.again is not None and now - self.again < SETTLED:
+            log.info("the music paused once more, so it is left alone")
+            return False
+        if not self.e.stall():
+            return False
+        log.info("the music paused by itself%s: asking it to go on", self._where())
+        self.asking = now, 1
+        self.go_on()
+        return True
+
+    def _wait_for_it(self, now, status):
+        """The player was asked to go on after it had paused by itself."""
+        since, times = self.asking
+        if status == PLAYING:
+            log.info("the music goes on after %.0f s", now - since)
+            self.asking, self.again, self.pause_seen = None, now, None
+        elif self.nobody() < AWAY or times >= PRESSES and now - since >= 5 * times:
+            log.info("the music stays paused")
+            self.asking, self.playing = None, False
+            self.e.pause()
+        elif now - since >= 5 * times:
+            self.asking = since, times + 1
+            self.go_on()
 
     def update(self, now, title, artist, album, status, position=0.0, end=0.0):
         """position is already extrapolated to `now`; end is 0 when the player does not report it."""
@@ -175,7 +238,9 @@ class Follower:
 
         if now < self.expect_until:
             return
-        if status == PLAYING:
+        if self.asking:
+            self._wait_for_it(now, status)
+        elif status == PLAYING:
             self.pause_seen = None
             if self.playing is not True:
                 if self.playing is False:
@@ -190,12 +255,15 @@ class Follower:
             if self.pause_seen is None:
                 self.pause_seen = now
             elif now - self.pause_seen >= (5 if over else 0.5):
+                heard = self.e.quiet_for() < 1.6
+                if status == PAUSED and not over and (heard or (left or 0) > 10) and self._by_itself(now):
+                    return
                 self.playing = False
-                if status == PAUSED and (self.e.asked_at or self.e.quiet_for() < 1.6):
-                    log.info("the music was paused")
+                if status == PAUSED and (self.e.asked_at or heard):
+                    log.info("the music was paused%s", self._where())
                     self.e.pause()   # paused mid-song: stop straight away, keep what is stored
                 else:
-                    log.info("the music has stopped")
+                    log.info("the music has stopped%s", self._where())
                     self.e.finish()  # the queue ran out: let the stored audio play to the end
 
 
@@ -205,6 +273,7 @@ class MediaSession(threading.Thread):
     def __init__(self, follower):
         super().__init__(daemon=True, name="media")
         self.f = follower
+        self.f.nobody, self.f.go_on = untouched, lambda: self._command("try_play_async")
         self.loop = asyncio.new_event_loop()
         self.session = None
         self.running = True
@@ -215,6 +284,9 @@ class MediaSession(threading.Thread):
         self.wanted = None     # (another app to follow, since when)
         self.programs, self.asked = None, 0.0
         self.proven = ""       # the followed app, once it has been heard through the cable
+        self.covers = {}       # (title, artist): picture, for the window
+        self.looked = None, 0.0, 0     # the song whose cover is looked for, since when, and how often
+        self.picture = b""     # the last one, as the player gave it
 
     def run(self):
         try:
@@ -310,6 +382,45 @@ class MediaSession(threading.Thread):
         if props is not None:
             self.f.update(now, props.title or "", props.artist or "", props.album_title or "",
                           status, pos, end)
+            if self.f.song and props.title == self.f.song[0]:
+                await self._look(self.f.song, props, now)
+
+    async def _look(self, song, props, now):
+        """Get the cover of the song that plays."""
+        if song != self.looked[0]:
+            self.looked = song, now, 0
+        _, since, times = self.looked
+        if times >= len(LOOKS) or now - since < LOOKS[times]:
+            return
+        self.looked = song, since, times + 1
+        try:
+            data = await asyncio.wait_for(self._read(props.thumbnail), 2) if props.thumbnail else b""
+        except Exception as e:
+            log.debug("cover: %s", e)
+            return
+        if not data or data == self.picture and (times == 0 or song in self.covers):
+            return                     # none, or still that of the song before
+        picture = covers.decode(data)
+        if picture is not None:
+            self.picture = data
+            self.covers.pop(song, None)
+            self.covers[song] = picture
+            while len(self.covers) > 400:
+                self.covers.pop(next(iter(self.covers)))
+
+    @staticmethod
+    async def _read(thumbnail):
+        from winrt.windows.storage.streams import Buffer, InputStreamOptions
+        stream = await thumbnail.open_read_async()
+        if not 0 < stream.size < 8_000_000:
+            return b""
+        buffer = Buffer(stream.size)
+        await stream.read_async(buffer, stream.size, InputStreamOptions.READ_AHEAD)
+        return bytes(memoryview(buffer)[:buffer.length])
+
+    def cover(self, song):
+        """The picture of a song by (title, artist), or None."""
+        return self.covers.get(song)
 
     def _command(self, name):
         s = self.session

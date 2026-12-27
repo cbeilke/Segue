@@ -10,7 +10,8 @@ import numpy as np
 
 from . import SR
 from .analysis import chroma
-from .drops import EARLIEST, MAX_TEMPO, _beats_near, find_drops, listen_for_drops, strength, weaker
+from .drops import EARLIEST, MAX_TEMPO, _beats_near, find_drops, kicks, listen_for_drops, \
+    strength, weaker
 from .mixer import MIN_CONFIDENCE, _shift
 
 HEARD = 45         # seconds of a song that are heard at least
@@ -22,6 +23,7 @@ SURE_HEARD = 90    # seconds of the song that are heard at least
 SURE_TEMPO = 1.1   # tempo difference; 130 to 141 BPM was liked
 SURE_RISE = 10     # decibels by which the bass has to rise at both; many drops at 140 BPM have 10 or 11
 SURE_POWER = 4.5, 4  # decibels by which the new drop may be softer, in the bass and overall
+SURE_KICKS = 0.35  # how far apart kicks() of both drops may be: house does not lead into half-time dubstep
 SURE_CHORDS = 0.6  # how well the notes around both drops go together; 0.53 is usual for any two songs
 LONGEST = 4 * 3600 # seconds that are recorded at most
 KEEP_FREE = 3e9    # bytes of memory that are left to everything else
@@ -100,6 +102,7 @@ class Drop:
     period: float            # seconds per beat
     notes: np.ndarray = None # how much there is of each of the 12 notes around it
     power: tuple = None      # decibels of the bass and of everything
+    kicks: float = None      # how much the bass drum repeats from one beat to the next
 
 
 @dataclass
@@ -136,7 +139,7 @@ def study(tl, listener, start, end):
             near = parts["other"] + parts["bass"]
         notes = chroma(near)
         out.append(Drop(at, gain, grid.period, notes if notes.std() > 1e-9 else None,
-                        power[at]))
+                        power[at], kicks(tl, at, end, grid.period)))
     return out
 
 
@@ -158,10 +161,20 @@ def fit(a, b, sure=False):
         fits = {d: float(np.corrcoef(np.roll(a.notes, d), b.notes)[0, 1]) for d in range(-2, 3)}
         shift = _shift(fits)
         chords = fits[shift]
-    if sure and chords < SURE_CHORDS:
+    apart = 0.0 if a.kicks is None or b.kicks is None else abs(a.kicks - b.kicks)
+    if sure and (chords < SURE_CHORDS or apart > SURE_KICKS):
         return None
-    return 1 + 0.7 * chords - 0.1 * abs(shift) - 0.6 * ratio / np.log2(MAX_TEMPO) + \
+    return 1 - 0.5 * apart + 0.7 * chords - 0.1 * abs(shift) - 0.6 * ratio / np.log2(MAX_TEMPO) + \
         0.3 * min(1.0, b.gain / 20)
+
+
+def why(a, b):
+    """For the log: what fit() has compared."""
+    def two(x, y, form):
+        return " and ".join("?" if v is None else format(v, form) for v in (x, y))
+    chords = "?" if a.notes is None or b.notes is None else format(
+        max(np.corrcoef(np.roll(a.notes, d), b.notes)[0, 1] for d in range(-2, 3)), ".2f")
+    return f"kicks {two(a.kicks, b.kicks, '.2f')}, rise {two(a.gain, b.gain, '.0f')} dB, chords {chords}"
 
 
 def _played(seconds):

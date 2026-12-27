@@ -7,7 +7,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 python=$(realpath "$1"); uv=$(realpath "$2"); mkdir -p "$3"; out=$(realpath "$3")
 version=$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$root/segue/__init__.py")
-numeric=$(echo "$version" | sed -E 's/^a([0-9]+)\.([0-9]+)$/\1.\2.0.0/')
+numeric=$(echo "$version" | sed -E 's/^a0*([0-9]+)\.0*([0-9]+)$/\1.\2.0.0/')
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
 if command -v cygpath > /dev/null; then  # Windows programs need Windows paths
   root=$(cygpath -m "$root"); out=$(cygpath -m "$out"); stage=$(cygpath -m "$stage")

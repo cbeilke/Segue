@@ -152,6 +152,11 @@ class AudioIO:
                 log.debug("closing stream: %s", e)
 
     @property
+    def behind(self):
+        """Seconds from what the engine has just handed out to what is heard, for the window."""
+        return self.ready.qsize() * BLOCK / SR + float(self.streams[1].latency)
+
+    @property
     def dropouts(self):
         return self.watch.missing
 
