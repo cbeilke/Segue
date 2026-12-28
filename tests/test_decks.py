@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import tkinter as tk
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -488,8 +489,8 @@ def window(root, monkeypatch):
     now = SimpleNamespace(status=None)
     a.engine = SimpleNamespace(status=lambda: now.status, hunt=None, skip=False, whole=False, state="playing",
                                tracks=[A, B], ended=False, paused=False, last_note="", noted=0, edm=False)
-    a.engine.adjust = lambda lead, max_blend, random_length, effects, vary: a.engine.__dict__.update(
-        lead=lead, max_blend=max_blend, random_length=random_length, effects=effects, vary=vary)
+    a.engine.adjust = lambda lead, max_blend, dynamic, effects, vary: a.engine.__dict__.update(
+        lead=lead, max_blend=max_blend, dynamic=dynamic, effects=effects, vary=vary)
     a.using = ["CABLE Output", "Speakers"]
     a.now, wrong = now, []
     monkeypatch.setattr(root, "report_callback_exception", lambda *e: wrong.append(e))
@@ -647,6 +648,28 @@ def test_mini_player_says_in_one_line_what_goes_on(window):
     assert a.canvas.itemcget(a.shrink_at, "state") == "hidden"  # the help is needed now
 
 
+def test_mini_player_says_which_mix_comes_next(window):
+    a, planned = window, replace(B, how="Low-pass dive, 16 bars, 175 to 132 BPM, old beat plays on for 6 bars")
+    a.now.status = Status("playing", 90, 120, A, B, left=80, sure=True)
+    a._show()
+    a.switch()
+    kind, m = (lambda: (a._show(), a.mini.kind["text"])[1]), a.mini
+    assert kind() == ""                                         # it is not worked out yet
+    a.now.status = Status("playing", 90, 120, A, planned, left=74, sure=True, mix=52)
+    assert kind() == "Next Mix: Low-Pass Dive" and m.kind["fill"] == ui.DIM
+    assert m.line["text"] == "1:14 Left, Mix Starts in 0:52"
+    a.now.status = Status("playing", 90, 120, A, planned, left=8, sure=True, mix=0, mixing=splice(), into=SR)
+    assert kind() == "Low-Pass Dive" and m.kind["fill"] == ui.TEXT and m.line["text"] == "0:08 Left, Mixing Now"
+    a.now.status = Status("playing", 90, 120, planned, C, left=150, sure=True)
+    assert kind() == ""                                         # the one after it is not known either
+    a.now.status = Status("playing", 90, 120, planned, replace(C, how="left as recorded, same album"), left=150, sure=True)
+    assert kind() == "Next Mix: Left as Recorded"
+    a.now.status = Status("waiting", 0, 120)
+    assert kind() == ""
+    low = a.little.bbox(m.kind.item)[3]
+    assert a.little.bbox(m.line.item)[3] <= a.little.bbox(m.kind.item)[1] + 4 and low <= int(a.little["height"])
+
+
 def test_mini_player_can_be_opened_during_a_mix(show, monkeypatch):
     """Its pictures are not there yet then, and the glow has long begun."""
     class Slow(Quiet):
@@ -721,12 +744,12 @@ def test_hints_say_what_a_button_does(window):
     assert a.about["text"] == "AI runs on a card"
 
 
-def test_length_of_the_mixes_can_be_left_to_chance(window, monkeypatch):
+def test_length_of_the_mixes_can_be_left_to_the_songs(window, monkeypatch):
     monkeypatch.setattr(ui.devices, "list_devices", lambda: ({"CABLE Output": 1}, {"Speakers": 2}))
     monkeypatch.setattr(ui.devices, "default_output", lambda: "Speakers")
     monkeypatch.setattr(type(window.cfg), "save", lambda self: None)
     window.io.level, window.engine.whole = 1.0, True                # a recording runs, which must go on
-    window.cfg.random_length, window.cfg.max_blend = False, 30
+    window.cfg.dynamic_length, window.cfg.max_blend = False, 30
 
     def parts(w):
         return [w] + [x for c in w.winfo_children() for x in parts(c)]
@@ -734,12 +757,14 @@ def test_length_of_the_mixes_can_be_left_to_chance(window, monkeypatch):
         w = window.settings()
         w.withdraw()
         said = {str(x["text"]): x for x in parts(w) if x.winfo_class() == "TButton"}
+        label = next(x for x in parts(w) if " Length" in str(x.cget("text") if x.winfo_class() == "TLabel" else ""))
         slider = next(x for x in parts(w) if x.winfo_class() == "Scale" and int(x["to"]) == 40)
-        assert slider["state"] == ("normal" if on else "disabled")
-        said["Random: Off" if on else "Random: On"].invoke()
-        assert slider["state"] == ("disabled" if on else "normal")
+        assert str(label["text"]).startswith("Transition Length" if on else "Dynamic Length")
+        said["Dynamic: Off" if on else "Dynamic: On"].invoke()
+        assert str(label["text"]).startswith("Dynamic Length" if on else "Transition Length")
+        assert slider["state"] == "normal"                          # it is the longest that a mix may last
         said["Save"].invoke()
-        assert window.cfg.random_length == window.engine.random_length == on
+        assert window.cfg.dynamic_length == window.engine.dynamic == on
         assert window.engine.max_blend == 30                        # the slider is remembered
 
 

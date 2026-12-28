@@ -8,7 +8,6 @@ devices, so it can be driven by the real app or by a simulation.
 """
 from dataclasses import dataclass, field
 import logging
-import random
 import threading
 import time
 
@@ -72,7 +71,6 @@ class Track:
     entry: int = 0       # sample at which a recorded mix enters it
     number: int = 0      # its place in a recorded mix
     end: int = 0         # sample at which it ends, going by the player's clock; 0 if that is not known
-    length: float = 0.0  # seconds that the mix into it may last, when that is left to chance
 
     @property
     def key(self):
@@ -126,11 +124,11 @@ class Status:
 class Engine:
     def __init__(self, listener, lead=60.0, max_blend=24.0, on_need_next=lambda: None,
                  on_filled=lambda: None, effects=tuple(EFFECTS), edm=False, whole=False, on_live=None,
-                 random_length=False, nobody=lambda: 0.0, vary=True):
+                 dynamic=False, nobody=lambda: 0.0, vary=True):
         self.listener = listener
         self.target = int(lead * SR)
         self.max_blend = max_blend
-        self.random_length = random_length
+        self.dynamic = dynamic     # the two songs decide how long a mix is, up to max_blend
         self.vary = vary           # no kind of mix comes twice in a row, or gladly soon again
         self.past = []             # kinds of the mixes into songs that are forgotten by now
         self.effects = effects
@@ -175,7 +173,7 @@ class Engine:
         self.wishes = 0            # how often the settings for mixes have been changed
         self.last_note, self.noted = "", 0  # why a drop to drop mix was not possible, and when
 
-    def adjust(self, lead, max_blend, random_length, effects, vary):
+    def adjust(self, lead, max_blend, dynamic, effects, vary):
         """Other settings while it runs. What is stored stays, and what is heard goes on. Mixes that are planned
         already are planned again, except for those that are due soon and from drop to drop: the player has left the
         old song for these."""
@@ -183,9 +181,9 @@ class Engine:
             self.target = int(lead * SR)
             if not self.whole:         # a recording has all the room there is
                 self.tl = self.tl.larger(lead + 180)
-            old = self.max_blend, self.random_length, tuple(self.effects), self.vary
-            new = max_blend, random_length, tuple(effects), vary
-            self.max_blend, self.random_length, self.effects, self.vary = new
+            old = self.max_blend, self.dynamic, tuple(self.effects), self.vary
+            new = max_blend, dynamic, tuple(effects), vary
+            self.max_blend, self.dynamic, self.effects, self.vary = new
             if new == old:
                 return
             self.wishes += 1
@@ -949,7 +947,7 @@ class Engine:
             t = next((t for t in self.tracks if t.state == "located"), None)
             if t is None or t.stems is not None or self._cuts():
                 return
-            seconds = self._longest() + 4
+            seconds = self.max_blend + 4
             wait = B_SHORT - (self.tl.head - t.start) / SR
             if seconds / max(self.listener.stem_speed, 1e-3) > wait - 1:
                 return
@@ -1042,7 +1040,7 @@ class Engine:
             self.tl, self.listener, t.prev_end, t.start, earliest, budget, gain=int(gain),
             spare=int(spare), worth=int(max(0, worth)), last=int(last * SR),
             floor_gap=int(max(0, full - lead)), short=lead < low + 8 * SR,
-            max_blend=self._length(t),
+            max_blend=self.max_blend, dynamic=self.dynamic,
             time_left=lambda s0: (s0 - self._position()) / SR - 1,
             a_stems=t.stems, effects=self.effects, near=near, leaving=leaving,
             a_start=prev.start)
@@ -1068,21 +1066,7 @@ class Engine:
         self.took = max(took, 0.7 * self.took)
         log.info("%s -> %s: %s (lead %.1f s, took %.1f s%s%s)", prev.title, t.title, t.how,
                  lead / SR, took, ", moving on" if leaving else "",
-                 (f", {s.note}" if s and s.note else "") +
-                 (f", length by chance: up to {t.length:.0f} s" if t.length else ""))
-
-    def _longest(self):
-        """Seconds that any mix may last, for what has to be known before one is planned."""
-        return LENGTHS[1] if self.random_length else self.max_blend
-
-    def _length(self, t):
-        """Seconds that the mix into this song may last. By chance it is drawn once, and goes a little past
-        the longest: only whole phrases fit, so 24 bars would hardly ever come up otherwise."""
-        if not self.random_length:
-            t.length = 0.0
-            return self.max_blend
-        t.length = t.length or min(LENGTHS[1], random.uniform(LENGTHS[0], 1.2 * LENGTHS[1]))
-        return t.length
+                 f", {s.note}" if s and s.note else "")
 
     def _reserve(self):
         """Head start that is kept. Long overlaps need more, to hear enough of the next song. EDM mode
@@ -1092,16 +1076,16 @@ class Engine:
         if self.edm:
             return self.target
         return int(min(self.target, max(LOW * SR, min(self.target - 12 * SR,
-                                                     (self._longest() + 28) * SR))))
+                                                     (self.max_blend + 28) * SR))))
 
     def _window(self):
         """Seconds of the next song to wait for, and how close the change may come meanwhile."""
         if self._cuts():
             return B_LEAVE, 22
         if self.listener.stem_model is None:
-            return B_WINDOW, self._longest() + 12
+            return B_WINDOW, self.max_blend + 12
         lead = self.target if self.state in ("waiting", "buffering") else self.lead
-        return min(max(B_WINDOW, self._longest() + 6), max(B_WINDOW, lead / SR - 30)), 22
+        return min(max(B_WINDOW, self.max_blend + 6), max(B_WINDOW, lead / SR - 30)), 22
 
     def _cuts(self):
         """Whether the listener has asked to move on, and there is enough head start to do it at once."""

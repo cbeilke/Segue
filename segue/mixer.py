@@ -22,7 +22,7 @@ from scipy.signal import butter, sosfilt, sosfiltfilt
 
 from . import SR
 from . import effects as fx
-from .analysis import choppiness, drum_lag, harmony, level_db, solid_end
+from .analysis import choppiness, chroma, drum_lag, harmony, level_db, solid_end
 from .effects import limit
 
 EFFECTS = {              # what can be switched off in Settings
@@ -87,6 +87,10 @@ CLEAR = 0.9              # confidence that a part of a song needs when the whole
 MIN_CONFIDENCE = 0.45
 CLASH = 0.05             # harmony() below this sounds wrong when chords overlap
 MAX_PASSES = 2           # loops before the song moves on; with the real one, heard 3 times at most
+SIZES = 24, 16, 12, 8, 6  # bars that an overlap may last, longest first
+# How much it counts for the length of a mix that a part of the new song comes in
+COMES = {"drums": 1.0, "bass": 0.8, "vocals": 0.6, "other": 0.25}
+EVENT = 0.6              # so much of it at once is a good place for a mix to end
 ENOUGH = 7.5             # seconds of overlap worth having without looping the new song's opening
 A_WINDOW = 45.0          # seconds of the outgoing song to study
 B_WINDOW = 26.0          # seconds of the incoming song to study
@@ -143,6 +147,7 @@ class Pair:
     short: bool = False      # the head start is low in itself, and not only for what EDM mode wants
     gain: int = 0
     max_blend: float = 24.0
+    dynamic: bool = False    # the two songs decide how long the mix is, up to max_blend
     time_left: object = lambda s0: 1e9
     a_stems: tuple = None
     effects: tuple = tuple(EFFECTS)
@@ -302,6 +307,8 @@ def make_transition(timeline, listener, a_end, b_start, earliest, budget, **kw):
     a_stems    (first sample, parts) already separated from the end of A, if there was time
     effects    keys of EFFECTS that may be used
     near       those that the mixes next to this one have, and how many mixes away: see COOL
+    max_blend  the most seconds that an overlap may last
+    dynamic    what is heard in the two songs decides how long it is, up to that. See _fitting
     leaving    the listener asked to move on: start at `earliest`, and repeat nothing of A
     a_start    first sample of A, so that the song before it is not studied
     Returns None when the best thing to do is leave the audio alone.
@@ -372,6 +379,7 @@ class Layout:
     seed: tuple = ()     # (beat, bars) of B's drums that play in a loop before B itself, or nothing
     enter: int = 0       # bar at which B itself starts, if they do
     take: int = 0        # bar at which its own drums take over from the loop, or `bars` if they do not
+    goal: int = 0        # bar at which B takes over, if that has decided how long the overlap is
 
 
 def _bed(p):
@@ -421,6 +429,152 @@ def _bed(p):
     return None
 
 
+def _first(gb):
+    """B's first downbeat. A little slack, because the song may start right on it."""
+    return int(np.ceil((gb.index(0.0) - 0.2 - gb.down) / gb.meter) * gb.meter + gb.down)
+
+
+def _sizes(p, gb, few=()):
+    """[(bars, bar at which B takes over, or 0)] for an overlap, the first choice first: the longest, or with
+    `dynamic` the one that suits the two songs. `few`: what else may do when there is little room."""
+    usual = [(n, 0) for n in SIZES + few]
+    if not p.dynamic:
+        return usual
+    found = p.once(lambda: _fitting(p, gb), "sizes", float(gb.period))
+    return found + [w for w in usual if w[0] not in {n for n, _ in found}]
+
+
+def _fitting(p, gb):
+    """The lengths that `_rank` finds for these two songs, or [] when too little of them is known."""
+    ga, m, k0 = p.ga, p.ga.meter, _first(gb)
+    most = 0
+    while most < SIZES[0] and float(gb.at(k0 + (most + 1) * m)) + 0.5 <= len(p.b) / SR and \
+            (most + 1) * gb.period * m <= 1.05 * p.max_blend:
+        most += 1
+    heard = most
+    while heard < most + 8 and float(gb.at(k0 + (heard + 1) * m)) + 0.1 <= len(p.b) / SR:
+        heard += 1
+    top = int(np.floor((ga.index(p.solid) + 0.35 - ga.down) / m) * m + ga.down)
+    bars = int(min(12, (top - ga.index(0.1)) // m))
+    if most < 4 or bars < 2:
+        return []
+    a_beats, b_beats = ga.at(np.arange(top - bars * m, top + 1)), gb.at(np.arange(k0, k0 + heard * m + 1))
+    lo, hi = p.a_lo + int(a_beats[0] * SR) - PAD, min(p.a_end, p.a_lo + int(a_beats[-1] * SR) + PAD)
+    if p.a_stems is not None:
+        lo = max(lo, p.a_stems[0])  # a bar less is better than splitting it once more
+    sa, sb = p.split(lo, hi, min(len(p.b), int(b_beats[-1] * SR) + PAD), p.earliest) if hi - lo > 4 * SR else (None, None)
+    if sa is None:
+        lo, sa, sb = p.a_lo, _bands(p.a), _bands(p.b)
+    return _rank(_Bars(sa, a_beats + (p.a_lo - lo) / SR, m), _Bars(sb, b_beats, m), most, (ga.period + gb.period) / 2 * m)
+
+
+def _rank(a, b, most, bar):
+    """[(bars, bar at which B takes over)]: every length worth thinking of up to `most` bars of `bar` seconds, from the
+    one that suits the two songs best to the least.
+
+    A mix is to end where B takes over: where its beat, bass or voice comes in. Up to there A's beat carries
+    B's thin start. How long they go on together after that, and which of several such places it is, depends
+    on how well they go together."""
+    comes, stands = b.comes(), b.stands(np.percentile(a.level["mix"], 60))
+    alike, sings, found = a.likeness(b), a.share("vocals", -8, None), {}
+    ends = [n for n in range(4, most + 1) if comes[n] >= EVENT]
+    for goal in range(most + 1):
+        if goal and comes[goal] < 0.3:
+            continue
+        fit = _fit(a.notes(-12, None), b.notes(0, max(4, goal)))
+        together = np.clip(1.2 * (fit - 0.4) + 0.3 * (alike - 0.35), -0.5, 0.5) - 0.25 * sings * b.share(
+            "vocals", 0, max(2, goal))
+        after = {goal + more for more in (2, 4, 8)} | {n for n in ends if n > goal} if goal else \
+            {4, 6, 8, 12, 16, 20, 24, *ends}
+        for n in after:
+            if n > most or n < 4 or n * bar < ENOUGH or n < 6 and n * bar < 9:
+                continue
+            # B's thin start is best heard over the old beat, and least of all by itself after the mix
+            carried = int((~stands[:goal]).sum()) if stands[goal:goal + 4].any() else 0
+            rest = np.flatnonzero(stands[n:])
+            bare = min(8, int(rest[0])) if len(rest) else 0
+            worth = 1.6 * (comes[goal] if goal else 0.5 * stands[:2].all()) + 0.4 * comes[n] + bar / 2 * (
+                0.05 * carried + 0.12 * together * int(stands[:n].sum()) - 0.12 * bare)
+            if worth > found.get(n, (-99,))[0]:
+                found[n] = float(worth), goal
+    return [(n, found[n][1]) for n in sorted(found, key=lambda n: -found[n][0])]
+
+
+def _bands(x):
+    """Stand-ins for the parts of a song that was not split: what is low, what is high, and the rest."""
+    low, top = (sosfiltfilt(f, x, axis=0).astype(np.float32) for f in (_LOW, _HATS))
+    return {"bass": low, "drums": x - top, "other": top - low}
+
+
+def _fit(a, b):
+    """harmony() of two sets of notes, with the key shift that the mix would make."""
+    if min(a.std(), b.std()) < 1e-9:
+        return 0.5
+    fit = {d: float(np.corrcoef(np.roll(a, d), b)[0, 1]) for d in range(-2, 3)}
+    return fit[_shift(fit)]
+
+
+class _Bars:
+    """What happens in each bar of one song, from its parts: for the length of a mix."""
+
+    def __init__(self, parts, beats, m):
+        self.parts, self.m = parts, m
+        self.at = np.clip(beats * SR, 0, len(parts["bass"])).astype(int)
+        edges = self.at[::m]
+        self.level = {k: np.array([10 * np.log10((x[i:j] ** 2).mean() + 1e-12) if j > i else -99.0
+                                   for i, j in zip(edges[:-1], edges[1:])])
+                      for k, x in [*parts.items(), ("mix", sum(parts.values()))]}
+        self.n, self.tunes = len(edges) - 1, {}
+
+    def notes(self, first, last):
+        """chroma() of the bars [first, last), from pieces of up to 4 bars."""
+        out = np.zeros(12)
+        for k in range(*slice(first, last).indices(self.n)):
+            if k // 4 not in self.tunes:
+                i, j = self.at[k // 4 * 4 * self.m], self.at[min(self.n, k // 4 * 4 + 4) * self.m]
+                self.tunes[k // 4] = chroma((self.parts["other"] + self.parts["bass"])[i:j]) if j - i > SR else np.zeros(12)
+            out += self.tunes[k // 4]
+        return out
+
+    def share(self, name, first, last):
+        """The share of these bars in which a part is really heard."""
+        return float((self.level[name][first:last] > self.level["mix"].max() - 14).mean()) if name in self.level else 0.0
+
+    def comes(self):
+        """For each bar, how much of the song comes in there: 0 for nothing, 2 to 3 for all of it at once."""
+        mean = lambda x: 10 * np.log10((10 ** (x / 10)).mean())
+        mix, out = self.level["mix"], np.zeros(self.n + 1)
+        for i in range(1, self.n - 1):
+            for name, counts in COMES.items():
+                x = self.level.get(name)
+                if x is None or min(x[i], x[i + 1]) <= max(-50, x.max() - 14):
+                    continue
+                rise = mean(x[i:i + 2]) - mean(x[max(0, i - 2):i])
+                clear = np.clip((mean(x[i:i + 2]) - mix.max() + 26) / 12, 0, 1)  # a soft beat counts for less
+                out[i] += counts * clear * min(1.0, (rise - 2) / 10) if rise > 5 else 0
+            before = mean(mix[max(0, i - 4):i])
+            if min(mix[i], mix[i + 1]) > before + 1.5:  # it gets bigger right here
+                out[i] += 0.6 * min(1.0, (mean(mix[i:i + 4]) - before - 1.5) / 6)
+        # what comes in over two or three bars is one event, and it is where most of it does
+        return np.array([x if x == out[max(0, i - 2):i + 3].max() else 0.0 for i, x in enumerate(out)])
+
+    def stands(self, old):
+        """For each bar, whether the song can carry the music by itself, after one that was `old` dB loud."""
+        mix = self.level["mix"]
+        return (np.maximum(self.level["drums"], self.level["bass"]) > max(-45, mix.max() - 18)) & (mix > old - 8)
+
+    def likeness(self, other):
+        """How alike the beats of two songs are, -1 to 1: where in the bar the hits are."""
+        def pattern(s):
+            steps = np.interp(np.arange(4 * s.m * s.n + 1) / 4, np.arange(len(s.at)), s.at).astype(int)
+            power = np.concatenate([[0], np.cumsum((s.parts["drums"].astype(float) ** 2).mean(1))])
+            bars = np.sqrt(np.maximum(np.diff(power[steps]), 0) + 1e-12).reshape(s.n, -1)
+            bars = bars[s.level["drums"] > max(-45, s.level["mix"].max() - 24)]
+            return (bars / bars.max(1, keepdims=True)).mean(0) if len(bars) > 1 else np.zeros(1)
+        a, b = pattern(self), pattern(other)
+        return float(np.corrcoef(a, b)[0, 1]) if len(a) == len(b) and min(a.std(), b.std()) > 1e-6 else 0.35
+
+
 def _seed(p, gb, k0):
     """(beat, bars, first): B's first steady bars of drums, to be looped before B enters, and how many
     bars after its start its drums come in. None if what was heard so far has no such bars."""
@@ -454,11 +608,23 @@ def _seed(p, gb, k0):
     return None
 
 
+def _beatless(p):
+    """How many of A's last bars have no drums any more."""
+    ga, m, (lo, parts) = p.ga, p.ga.meter, p.a_stems
+    top = int(np.floor((ga.index(p.solid) + 0.35 - ga.down) / m) * m + ga.down)
+    beats = ga.at(np.arange(top - min(8, int((top - ga.index(max(0.1, (lo - p.a_lo) / SR + 0.1))) // m)) * m, top + 1))
+    if len(beats) <= m:
+        return 0
+    a = _Bars(parts, beats + (p.a_lo - lo) / SR, m)
+    there = np.flatnonzero(a.level["drums"] > max(-45, a.level["mix"].max() - 18))
+    return a.n - 1 - int(there[-1]) if len(there) else a.n
+
+
 def _seed_layout(p, gb, ratio):
     """B's beat comes in first, under the last bars of A, and B itself starts when A has ended. That
     needs no head start at all. Bars of the beat alone between the two songs win some back."""
     ga, m, have = p.ga, p.ga.meter, len(p.b) / SR
-    k0 = int(np.ceil((gb.index(0.0) - 0.2 - gb.down) / m) * m + gb.down)
+    k0 = _first(gb)
     seed = _seed(p, gb, k0)
     if seed is None:
         p.why = "no steady drums at the start of the new song"
@@ -480,6 +646,8 @@ def _seed_layout(p, gb, ratio):
         p.why = "too little of the new song heard"
         return None
     fits = [own for own in (12, 8, 6, 4) if own >= least and own * m * ga.period <= max(9, 0.6 * p.max_blend)]
+    if p.dynamic:  # the new beat comes in a little before the old one stops
+        fits.sort(key=lambda own: abs(own - 4 - _beatless(p)))
     p.why = "too little of the old song left"
     rests = (0, 1)
     if p.gain > 0:
@@ -519,7 +687,7 @@ def _long_layout(p, gb, ratio, bed, limit=24):
     move towards B's while only A is there to be stretched.
     """
     ga, m, have = p.ga, p.ga.meter, len(p.b) / SR
-    k0 = int(np.ceil((gb.index(0.0) - 0.2 - gb.down) / m) * m + gb.down)
+    k0 = _first(gb)
     ks, loop, parts = bed
     ends = []
     for t in (len(p.a) / SR, p.solid):
@@ -538,11 +706,13 @@ def _long_layout(p, gb, ratio, bed, limit=24):
 
 def _long_layout_for(p, gb, bed, k0, ends, far, ride, most, have, budget):
     ga, m, (ks, loop, parts) = p.ga, p.ga.meter, bed
-    for n in (24, 16, 12, 8, 6) + ((4,) if p.floor_gap > 0 else ()):
+    for n, goal in _sizes(p, gb, (4,) if p.floor_gap > 0 else ()):
         if float(gb.at(k0 + n * m)) + 0.5 > have or n * gb.period * m > 1.05 * p.max_blend:
             continue
         alone = (-4, -2) if 4 * m * ga.period <= LONGEST_LOOP else (-2,)
         ways = alone + (0, 1, 2) if p.floor_gap > 0 else (n, 12, 8, 6, 4, 3, 2, 1, 0, -2)
+        if goal:  # A's recording is over when B takes over
+            ways = [goal] * (goal not in ways and not p.floor_gap) + [o for o in ways if o <= goal]
         for own in [o for o in ways if o <= min(n, most)]:
             for kx in ends:
                 looped = own < n
@@ -565,7 +735,7 @@ def _long_layout_for(p, gb, bed, k0, ends, far, ride, most, have, budget):
                                                            (gb.at(b + 1) - gb.at(b)) * w)])
                     if p.b_start + float(gb.at(k0 + n * m)) * SR - s0 - out[-1] * SR <= budget:
                         return Layout(s0, kx, n, 0, 0, k0, out, 0, k0 + n * m, own,
-                                      loop if looped else 0, ks, turn, pre, parts)
+                                      loop if looped else 0, ks, turn, pre, parts, goal=goal)
     return None
 
 
@@ -575,8 +745,7 @@ def _layout(p, gb, ratio, least=2, max_loop=8, limit=16):
     head start cannot pay for ENOUGH seconds, and never outlast A."""
     ga, m, have = p.ga, p.ga.meter, len(p.b) / SR
     bar = m * ga.period
-    # first downbeat of B (a little slack, because the song may start right on it)
-    k0 = int(np.ceil((gb.index(0.0) - 0.2 - gb.down) / m) * m + gb.down)
+    k0 = _first(gb)
     d0 = max(0.0, float(gb.at(k0)))
     ends = []
     for t in (p.solid, len(p.a) / SR):
@@ -589,7 +758,8 @@ def _layout(p, gb, ratio, least=2, max_loop=8, limit=16):
     if p.listener.stem_model is None and \
             harmony(p.a[-20 * SR:], p.b[:20 * SR]).get(0, 1) < CLASH:
         longest = 4  # with separate parts, clashing chords can simply be kept apart
-    lengths = [n for n in (16, 12, 8, 6, 4, 2) if least <= n <= longest and n * bar <= p.max_blend]
+    goals = {n: goal for n, goal in _sizes(p, gb, (4, 2)) if least <= n <= longest and n * bar <= p.max_blend}
+    lengths = list(goals)
     loops = []
     for n in (n for n in (8, 6, 4, 2) if n <= max_loop):
         end = float(gb.at(k0 + n * m))  # in B's own tempo: a loop past the capture is silent
@@ -627,7 +797,7 @@ def _layout(p, gb, ratio, least=2, max_loop=8, limit=16):
             if float(gb.at(k_end)) + 0.5 > have:
                 continue
             if p.b_start + gb.at(k_end) * SR - s0 - out[-1] * SR - unheard <= p.budget:
-                return Layout(s0, kx, n, loop, c, k0, out, lead_in, k_end, n)
+                return Layout(s0, kx, n, loop, c, k0, out, lead_in, k_end, n, goal=0 if loop else goals[n])
     return None
 
 
@@ -1225,6 +1395,8 @@ def _lay_over(p, gb, ratio, least):
     return Splice(lay.s0, y, d.src_in, kind, detail, d.pre + int(d.at(n / 2)),
                   "; ".join([p.told(scores, order)] * bool(p.told(scores, order)) +
                             [f"chords fit {d.fit:.2f}"] * d.ai +
+                            [f"length by the songs, the new one takes over at bar {lay.goal}" if lay.goal else
+                             "length by the songs"] * p.dynamic +
                             [f"old song choppy {traits['choppy']:.2f}"] * (traits["choppy"] > 0) +
                             [f"new {DESK[k]} climbs {v} dB" for k, v in d.climbs.items() if v]), d.ticks())
 

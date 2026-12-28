@@ -14,7 +14,7 @@ GLOW = 0.5                            # how strong the glow is
 COLORS = 6                            # of the glow, one per beat: red, yellow, green, cyan, blue, magenta
 INK = np.array([0x13, 0x14, 0x18], np.float32)
 TINTS = ((255, 90, 110), (92, 128, 255))  # of labels without a cover, left and right
-MINI = 380, 200                       # the mini player: the same decks at half the size,
+MINI = 380, 218                       # the mini player: the same decks at half the size,
 TOP = 36                              # without so much of the window above them
 
 

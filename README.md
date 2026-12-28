@@ -1,4 +1,4 @@
-# Segue a1.04 (alpha 32)
+# Segue a1.05 (alpha 33)
 
 ## The two-minute pitch
 
@@ -42,7 +42,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a1.04-Setup.exe** from
+1. Download **Segue-a1.05-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -63,7 +63,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for Updates*. If there is a newer version,
   *Update Now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.04-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.05-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -82,10 +82,10 @@ place of the old one. Click the record that turns to pause. Click the one that w
 to it, for *Mix to Next*. While paused, a click on either record plays. The bottom line says what the thing under the mouse does.
 
 *Mini Player* makes the window small: two small decks with the names of the songs, how much of the song is left, when the
-next mix starts, and a button to play or pause. It stays in front of other windows. *Full Window* leads back. A click on
-its records does nothing, so that no song is left by mistake.
+next mix starts and which kind it will be, and a button to play or pause. It stays in front of other windows. *Full Window*
+leads back. A click on its records does nothing, so that no song is left by mistake.
 
-![The mini player: two small decks, a pause button between them, and the time that is left](docs/mini.png)
+![The mini player: two small decks, a pause button between them, the time that is left, and the kind of mix](docs/mini.png)
 
 Segue follows whichever app plays into the cable, so there is nothing to choose:
 - **Apple Music, Spotify and the YouTube Music desktop app** each have their own output device.
@@ -189,8 +189,11 @@ those that are about to start. A longer head start fills up when you press *Paus
 - **Head Start**: 45 to 250 seconds. Move the slider, or type the number into the field beside it. Slower PCs need more
   to split songs in time.
 - **Transition Length**: a slider from Short (about 8 seconds) through Medium (24) to Long (40). Long
-  works best with a head start of 90 seconds or more. *Random* beside it gives every mix a length of its own,
-  anywhere from Short to Long.
+  works best with a head start of 90 seconds or more.
+- **Dynamic**, the button beside it, is *Dynamic Length*: Segue decides for each mix how long it is, from what it hears in the
+  two songs. The mix lasts until the new song's beat, bass or voice comes in, longer when beats and chords go well
+  together, and shorter when the chords clash or both songs sing. The slider then sets the longest mix you want, so
+  leave it plenty of room. Songs that share no beat keep their short effects.
 - **Stem Separation**: splits songs into drums, bass, voice and the rest. It uses the Demucs model,
   an 84 MB download the first time Segue opens.
 - **Auto Resume**: some music services pause after hours without anyone at the PC. If nobody has used the mouse or
@@ -206,6 +209,10 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a1.05**: *Dynamic Length* takes the place of *Random*. A mix used to be as long as the slider and the head start
+  allowed, or as long as chance would have it. Now Segue can listen for the place where the new song takes over, and
+  let the old one go there. If *Random* was on, *Dynamic* is on now, with the slider at Long. And the mini player shows the kind
+  of mix that comes next, as soon as Segue has worked it out.
 - **a1.04**: *Mini Player*, a small window with both decks, the names of the songs, the time that is left, the time to the
   next mix, and play and pause. It stays in front of other windows. The head start can also be typed as a number,
   and goes up to 250 seconds instead of 240. Saving the settings no longer starts the head start again: all of them

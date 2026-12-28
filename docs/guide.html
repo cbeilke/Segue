@@ -17,18 +17,18 @@ a{color:#1a5fb4}
 <h2>Set up once</h2>
 <p>Your music app plays into a virtual cable, Segue picks the sound up there, and only Segue plays through your speakers.</p>
 <ol>
-<li><b>Install Segue.</b> Download <code>Segue-a1.04-Setup.exe</code> from <a href="https://github.com/cbeilke/Segue/releases">github.com/cbeilke/Segue/releases</a> and run it. If Windows doesn’t recognize the app, choose <b>More info</b>, then <b>Run anyway</b>. Setup downloads about 250 MB, or a few GB on a PC with an NVIDIA graphics card.</li>
+<li><b>Install Segue.</b> Download <code>Segue-a1.05-Setup.exe</code> from <a href="https://github.com/cbeilke/Segue/releases">github.com/cbeilke/Segue/releases</a> and run it. If Windows doesn’t recognize the app, choose <b>More info</b>, then <b>Run anyway</b>. Setup downloads about 250 MB, or a few GB on a PC with an NVIDIA graphics card.</li>
 <li><b>Install VB-CABLE</b>, the free virtual cable, from <a href="https://vb-audio.com/Cable/">vb-audio.com/Cable</a>. Extract its zip, run <code>VBCABLE_Setup_x64.exe</code> as administrator, then restart the PC.</li>
 <li><b>Check your speakers.</b> In Windows <b>Settings &gt; System &gt; Sound</b>, make sure the output is still your speakers or headphones, not CABLE Input.</li>
 <li><b>Send your music app to the cable.</b> Play a song, then open <b>Settings &gt; System &gt; Sound &gt; Volume mixer</b>. Set the output device of your music app to <b>CABLE Input</b>. The music goes silent, which is correct.</li>
 <li><b>Turn off Crossfade</b> in the music app’s settings, so the two don’t both try to blend songs.</li>
 <li><b>Open Segue</b> from the Start menu. The first time, it also downloads an 84 MB AI model in the background, which splits songs into drums, bass, vocals and the rest.</li>
 </ol>
-<p>Music in a browser works too, but then everything the browser plays goes through Segue, including videos and ads. If you used a0.1 or a0.2, delete the old Segue folder once a1.04 works. Don’t run its <code>Uninstall.bat</code>, which would delete your settings.</p>
+<p>Music in a browser works too, but then everything the browser plays goes through Segue, including videos and ads. If you used a0.1 or a0.2, delete the old Segue folder once a1.05 works. Don’t run its <code>Uninstall.bat</code>, which would delete your settings.</p>
 
 <h2>Listen</h2>
 <ol><li>Open <b>Segue</b>.</li><li>Play an album or playlist in your music app.</li><li>Wait while it shows <b>Music Starts in … s</b>, or choose <b>Play Now</b>.</li></ol>
-<p>Each song is a record on one of two decks: the one that turns is playing, the other is up next. While they are mixed, both turn and the window glows in a new color on every beat. A click on a record pauses it, or mixes in the one that waits. While paused, a click on either one plays. The bar shows the head start: how many seconds Segue is ahead of you. The top right corner shows how much of the song is left and when the next mix starts. <b>Mini Player</b> is a small window that stays in front, with just the decks, the times and Pause.</p>
+<p>Each song is a record on one of two decks: the one that turns is playing, the other is up next. While they are mixed, both turn and the window glows in a new color on every beat. A click on a record pauses it, or mixes in the one that waits. While paused, a click on either one plays. The bar shows the head start: how many seconds Segue is ahead of you. The top right corner shows how much of the song is left and when the next mix starts. <b>Mini Player</b> is a small window that stays in front, with just the decks, the times, the next mix and Pause.</p>
 <table><thead><tr><th style="width:17%">To do this<th style="width:35%">Use<th>What happens</thead>
 <tr><td>Take a break<td><b>Pause</b> in Segue<td>Your speakers go silent at once. The music app keeps playing silently until the head start is full, then stops.
 <tr><td>Stop right away<td>Pause in the music app, or your keyboard’s media keys<td>Both stop, and the head start doesn’t grow.
@@ -83,12 +83,12 @@ a{color:#1a5fb4}
 <p><b>Check your graphics card.</b> The bottom line of the Segue window says what the AI runs on. An NVIDIA card splits songs into parts fastest. Without one, Segue may not have time to split every pair, and then uses the effects on whole songs.</p>
 
 <h2>Settings</h2>
-<p>Changes apply without stopping the music. A longer head start fills up when you press <b>Pause</b> in Segue. If your music app pauses while nobody is at the PC, <b>Auto Resume</b> presses play again. <b>Beat Glow</b> is the glow during a mix, and <b>Mix Variety</b> keeps the same kind of mix from coming twice in a row.</p>
+<p>Changes apply without stopping the music. A longer head start fills up when you press <b>Pause</b> in Segue. With <b>Dynamic</b> on, the length slider sets the longest mix. If your music app pauses while nobody is at the PC, <b>Auto Resume</b> presses play again. <b>Beat Glow</b> is the glow during a mix, and <b>Mix Variety</b> keeps the same kind of mix from coming twice in a row.</p>
 <table><thead><tr><th style="width:20%">Setting<th style="width:23%">Range<th style="width:20%">Default<th>When to change it</thead>
 <tr><td>Listen To<td>Your input devices<td>The virtual cable<td>Only if Segue picked the wrong device
 <tr><td>Play Through<td>Your speakers and headphones<td>Windows’ default output<td>To use a different output
 <tr><td>Head Start<td>45 to 250 s<td>60 s<td>90 s or more for long transitions, 240 s for EDM Mode. A slower PC also needs more
-<tr><td>Transition Length<td>Short, about 8 s, to Long, 40 s<td>Medium, 24 s<td>Lower it for quicker changes. <b>Random</b> varies it from mix to mix
+<tr><td>Transition Length<td>Short, about 8 s, to Long, 40 s<td>Medium, 24 s<td>Lower it for quicker changes. <b>Dynamic</b> lets the songs decide
 <tr><td>Stem Separation<td>On or off<td>On<td>Turn it off if the PC struggles. Applies after you reopen Segue
 <tr><td>Effects<td>On or off for each<td>All on<td>Untick any effect you don’t like
 </table>
@@ -112,7 +112,7 @@ a{color:#1a5fb4}
 <p>If Segue still doesn’t work, its log says why. Paste <code>%APPDATA%\Segue</code> into File Explorer’s address bar and open <code>segue.log</code>.</p>
 
 <h2>Update or remove Segue</h2>
-<p><b>To update,</b> open <b>Settings</b> in Segue, choose <b>Check for Updates</b>, then <b>Update Now</b>. Segue downloads the new version from GitHub, closes, installs it and opens again. Your settings are kept. a0.3 and a0.4 don’t have that button: close Segue and run <code>Segue-a1.04-Patch.exe</code> instead.</p>
+<p><b>To update,</b> open <b>Settings</b> in Segue, choose <b>Check for Updates</b>, then <b>Update Now</b>. Segue downloads the new version from GitHub, closes, installs it and opens again. Your settings are kept. a0.3 and a0.4 don’t have that button: close Segue and run <code>Segue-a1.05-Patch.exe</code> instead.</p>
 <p><b>To remove it</b> (VB-CABLE stays until you remove it with its own setup file):</p>
 <ol><li>Close Segue, open <b>Settings &gt; Apps &gt; Installed apps</b>, find <b>Segue</b> and choose <b>Uninstall</b>.</li><li>Choose whether to delete your settings as well. Choose <b>No</b> if you plan to install Segue again.</li><li>Set your music app’s output device back to <b>Default</b> in the volume mixer.</li></ol>
 

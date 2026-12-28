@@ -425,7 +425,8 @@ class Stage:
 
 
 class Mini(Stage):
-    """The decks of the mini player: the names of the songs, one line of text, and one button to play or pause.
+    """The decks of the mini player: the names of the songs, a line of text, the kind of mix, and one button to
+    play or pause.
     A click on a record does nothing here. They are small, and it would be too easy to leave a song by mistake."""
     place, cut, table = staticmethod(D.small), staticmethod(D.half), staticmethod(D.small_table)
     size, most, bends = 0.5, 12, 28
@@ -433,7 +434,8 @@ class Mini(Stage):
     def _furnish(self, c):
         middle, high = D.MINI[0] / 2, self.middles[0][1]
         self.titles = [Words(c, x, 149, ("Segoe UI Semibold", 10), TEXT, "n", 176) for x, _ in self.middles]
-        self.line = Words(c, middle, 172, ("Segoe UI Semibold", 11), TEXT, "n", D.MINI[0] - 16)
+        self.line = Words(c, middle, 170, ("Segoe UI Semibold", 11), TEXT, "n", D.MINI[0] - 16)
+        self.kind = Words(c, middle, 192, ("Segoe UI", 10), DIM, "n", D.MINI[0] - 16)
         self.signs = {(going, over): self._photo(D.png(D.sign(going, over)))
                       for going in (True, False) for over in (True, False)}
         self.pauses, self.touched = False, False    # whether a press pauses, and whether the mouse is on it

@@ -236,7 +236,7 @@ class App:
                                  on_filled=lambda: self.media.pause(),
                                  on_live=lambda: self.media.listen(),
                                  effects=tuple(k for k in EFFECTS if k not in self.cfg.off),
-                                 edm=self.cfg.edm, whole=whole, random_length=self.cfg.random_length,
+                                 edm=self.cfg.edm, whole=whole, dynamic=self.cfg.dynamic_length,
                                  nobody=lambda: self.media.f.nobody(), vary=self.cfg.vary)
             self.media = self.media_factory(Follower(self.engine, self.cfg.keep))
             self.io = self.io_factory(self.engine, ins[source], outs[speakers])
@@ -254,7 +254,7 @@ class App:
         """New settings while the sound runs. Nothing starts again, so the head start and a recording are kept."""
         cfg = self.cfg
         self.media.f.keep = cfg.keep
-        self.engine.adjust(cfg.lead, cfg.max_blend, cfg.random_length,
+        self.engine.adjust(cfg.lead, cfg.max_blend, cfg.dynamic_length,
                            tuple(k for k in EFFECTS if k not in cfg.off), cfg.vary)
         for which, (key, known, what) in enumerate((("source", ins, "listening to"), ("speakers", outs, "playing to"))):
             name, old = getattr(cfg, key), self.using[which]
@@ -383,6 +383,11 @@ class App:
         ready = state in ("The Mix Is Ready", "Planning the Mix")
         self.mini.line["text"] = self.trouble or (state if ready else self.left["text"] or self.title["text"] or state)
         self.mini.line["foreground"] = WARN if self.trouble or self.problem else TEXT
+        # the kind of mix without what it is made of, as soon as it is known
+        what, _, how = self.how["text"].partition(": ")
+        how = how.partition(",")[0]
+        self.mini.kind["text"] = how if what == "Mixing Now" else f"{what}: {how}" if what == "Next Mix" else ""
+        self.mini.kind["foreground"] = TEXT if what == "Mixing Now" else DIM
         self.mini.press(None if self.loading or not self.io else self.play["text"] == "Pause")
 
     def _show_all(self):
@@ -534,8 +539,10 @@ class App:
         values = {}
 
         def row(text, widget):
-            ttk.Label(f, text=text).pack(anchor="w", pady=(8, 2))
+            label = ttk.Label(f, text=text)
+            label.pack(anchor="w", pady=(8, 2))
             widget.pack(fill="x")
+            return label
         for key, text, names, cur in (
                 ("source", "Listen To", list(ins), source),
                 ("speakers", "Play Through", [n for n in outs if not devices.is_cable(n)],
@@ -554,26 +561,24 @@ class App:
         slider(box, "lead", *LEADS).grid(row=0, column=0, sticky="we")
         settle = self._number(box, values["lead"], *LEADS)
         box = ttk.Frame(f)
-        row("Transition Length", box)
+        length = row("Transition Length", box)
         box.columnconfigure(0, weight=1)
-        length = slider(box, "max_blend", *LENGTHS)
-        length.grid(row=0, column=0, sticky="we")
+        slider(box, "max_blend", *LENGTHS).grid(row=0, column=0, sticky="we")
         ends = ttk.Frame(box)
         ends.grid(row=1, column=0, sticky="we")
-        chance = values["random_length"] = tk.BooleanVar(value=self.cfg.random_length)
+        dynamic = values["dynamic_length"] = tk.BooleanVar(value=self.cfg.dynamic_length)
 
-        def show_chance():
-            on = chance.get()
-            dice.configure(text="Random: On" if on else "Random: Off", style="Accent.TButton" if on else "TButton")
-            length.configure(state="disabled" if on else "normal", sliderlength=1 if on else 30,  # no handle
-                             sliderrelief="flat" if on else "raised")
+        def show_dynamic():
+            on = dynamic.get()
+            songs.configure(text="Dynamic: On" if on else "Dynamic: Off", style="Accent.TButton" if on else "TButton")
+            length["text"] = "Dynamic Length (the Slider Sets the Longest)" if on else "Transition Length"
 
-        def toggle_chance():
-            chance.set(not chance.get())
-            show_chance()
-        dice = ttk.Button(box, width=11, command=toggle_chance)
-        dice.grid(row=0, column=1, rowspan=2, padx=(12, 0))
-        show_chance()
+        def toggle_dynamic():
+            dynamic.set(not dynamic.get())
+            show_dynamic()
+        songs = ttk.Button(box, width=12, command=toggle_dynamic)
+        songs.grid(row=0, column=1, rowspan=2, padx=(12, 0))
+        show_dynamic()
         for i, (text, side) in enumerate((("Short", "w"), ("Medium", ""), ("Long", "e"))):
             ends.columnconfigure(i, weight=1, uniform="ends")
             ttk.Label(ends, text=text, style="Dim.TLabel").grid(row=0, column=i, sticky=side)

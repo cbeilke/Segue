@@ -42,34 +42,6 @@ def transition(a, b, gap=1.0, budget=40.0, played=40.0, listener=L, **kw):
     return tl, s
 
 
-def test_random_length_is_drawn_once_for_each_mix(monkeypatch):
-    drawn, made, real = [], [], engine.make_transition
-
-    def spy(*a, **kw):
-        drawn.append(kw["max_blend"])
-        made.append(real(*a, **kw))
-        return made[-1]
-    monkeypatch.setattr(engine, "make_transition", spy)
-    picks = iter([10.0, 47.0, 20.0])
-    monkeypatch.setattr(engine.random, "uniform", lambda lo, hi: next(picks))
-    Sim(Drums(), [song(120, 40), song(122, 40, seed=2), song(124, 40, seed=3)], lead=90, max_blend=24,
-        random_length=True).run()
-    assert drawn == [10.0, 40.0]                                    # not beyond the end of the slider
-    bars = [int(re.search(r"(\d+) bars", s.detail)[1]) for s in made]
-    assert 2 * bars[0] <= 10.5 and 2 * bars[1] > 24, bars
-    e, t = engine.Engine(L, max_blend=24, random_length=True), engine.Track("")
-    assert e._length(t) == e._length(t) == 20.0                     # the same when it is planned again
-    e.random_length = False
-    assert e._length(t) == 24 and not t.length
-
-
-def test_random_lengths_cover_the_slider():
-    e = engine.Engine(L, random_length=True)
-    x = np.array([e._length(engine.Track("")) for _ in range(4000)])
-    assert x.min() >= 8 and x.max() == 40 and 0.12 < (x == 40).mean() < 0.28
-    assert np.histogram(x[x < 40], 8, (8, 40))[0].min() > 300       # none is preferred
-
-
 def singer(bpm, bars, until):
     """A song with a voice, in the range that Split takes for one, up to this many beats before its end."""
     x, beats = song(bpm, bars)

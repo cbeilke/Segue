@@ -52,13 +52,13 @@ def started(seconds, lead=60, **kw):
 
 
 @pytest.mark.parametrize("new", [
-    dict(lead=250), dict(lead=45), dict(max_blend=40), dict(random_length=True), dict(effects=("echo", "wash")),
-    dict(vary=False), {}], ids=["longer", "shorter", "length", "chance", "effects", "vary", "nothing"])
+    dict(lead=250), dict(lead=45), dict(max_blend=40), dict(dynamic=True), dict(effects=("echo", "wash")),
+    dict(vary=False), {}], ids=["longer", "shorter", "length", "dynamic", "effects", "vary", "nothing"])
 def test_the_head_start_is_kept_and_the_music_plays_on(new):
     a, b = started(75), started(75)                             # the first song is heard, the second is far away
     assert a.e.state == "playing"
     lead, p, e = a.e.lead, a.e.p, a.e
-    e.adjust(**{**dict(lead=60, max_blend=24, random_length=False, effects=ALL, vary=True), **new})
+    e.adjust(**{**dict(lead=60, max_blend=24, dynamic=False, effects=ALL, vary=True), **new})
     assert e.lead == lead > 55 * SR and e.p == p and e.state == "playing" and not e.paused
     assert e.target == new.get("lead", 60) * SR
     for s in (a, b):

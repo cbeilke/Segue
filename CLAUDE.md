@@ -2,7 +2,7 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.04 (alpha 32)**, built on
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.05 (alpha 33)**, built on
 2026-12-28. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
@@ -68,7 +68,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 1049 tests, about 10 minutes with 10 workers in 40 parts
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 1075 tests, about 11 minutes with 10 workers in 40 parts
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -101,7 +101,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a1.04 dist/Segue-a1.04-Setup.exe dist/Segue-a1.04-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.04 (alpha 32)"
+    gh release create a1.05 dist/Segue-a1.05-Setup.exe dist/Segue-a1.05-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.05 (alpha 33)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -155,10 +155,18 @@ Ideas that explain most of the code:
 - **Drums on the same spot**: `fx.warp` puts all slices with the same hit in them where the map says (it
   used to be up to 12 ms late), and `drum_lag` lines the drums of B up with those of A once both are
   split, because each grid follows its full mix. Measured on real pairs: 8 to 15 ms apart before, 0 to 5 after.
-- **Random length** (`Engine._length`, since a1.01, asked for by the listener): each change draws its own `max_blend`
-  once, 8 to 48 s cut off at 40, or 24 bars would hardly ever fit. What has to be known before that (how much of
-  the next song to wait for, the reserve) goes by the longest. The log says "length by chance". Style and drops are
-  still chosen by the two songs.
+- **Dynamic Length** (`Pair.dynamic`, `mixer._fitting`, `_rank`, `_Bars`, since a1.05): the listener asked whether the random length of
+  a1.01 looked for the best one, and wanted that instead. Without it a mix is as long as `max_blend` and the head start
+  allow. With it, `_rank` puts all lengths of 4 to 24 bars in order and the layouts take the first that they can pay for. A length
+  counts for more when a lot of the new song comes in (`comes`: drums, bass, voice, melody, by how clearly each is heard) at the bar
+  where it takes over (`Layout.goal`), when the old beat carries a thin start up to there (`stands`), and when no thin
+  bars are left alone after it. How long both go on after that depends on chords, on how alike the beats are, and on whether both sing.
+  A's own recording ends at `goal` at the latest, so the styles that cut the old beat do it there. Without stems, three
+  bands stand in for the parts. Not touched: drop to drop, and songs without a shared beat. Measured on 2,500 pairs of 90 songs at 40 s:
+  65% end where something comes in (41% with the longest that fits), 6% leave 4 s or more of a thin start alone (12%), and
+  songs whose chords clash get 24 s, those that fit 35. With the slider at 24 s there is little to choose from: 57% against
+  38%. The weights were set by hand, looking at such maps of real songs. Nobody has heard it yet. The log says
+  "the new one takes over at bar 8".
 - **The voice where bars are repeated** (`_hit`: `sings`, `rung`, since a1.01): repeats leave the voice out, so it used
   to stop dead up to three times two bars before the new song. A listener gave such a wind-up 8 of 10: "the vocals
   cut out early". Now nothing is repeated under a voice that sings up to the bar line, unless the head start is
@@ -257,7 +265,8 @@ Ideas that explain most of the code:
   `show` and `tick`; `follow` hands over where the records are. One line of text comes from what the window would say, and
   `App.trouble` sends the listener back to it when something is wrong. Its records cannot be clicked, because a
   click on the wrong one has cost a song before. It is not remembered: Segue always opens with the full window. A tick
-  takes 1 ms, 2 to 3 ms during a mix.
+  takes 1 ms, 2 to 3 ms during a mix. Since a1.05 a second line gives the kind of mix as soon as it is planned (`Mini.kind`), taken
+  from the line under the big decks.
 - **Play now** (`Engine.start_now`, `_afford`, since a1.02): with 240 s of head start the listener pressed Play during the
   wait and took it for broken, because only the full head start began the music. Now it starts with what is stored,
   3 s at least (`EARLY`). Mixes planned during the wait count on the whole head start (a real drain was 41 s), so
