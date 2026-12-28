@@ -124,7 +124,7 @@ def test_drop_to_drop_is_announced():
     while s.e.status().now.title != "B":
         s.step()
     note(s)
-    assert s.e.tracks[-1].how.startswith("Drop to drop")
+    assert s.e.tracks[-1].how.startswith("Drop to Drop")
     assert len(changes(seen)) == 1 and check(seen)[0] > 5
 
 
@@ -143,11 +143,11 @@ def test_words():
     def text(**kw):
         return countdown(Status(**kw))
     assert text() == ""
-    assert text(left=134.4) == "about 2:14 left"
-    assert text(left=59.6, sure=True) == "1:00 left"
-    assert text(left=48, sure=True, mix=20.2) == "0:48 left, mix starts in 0:20"
-    assert text(left=9, sure=True, mix=0) == "0:09 left, mixing now"
-    assert text(left=3725) == "about 62:05 left"
+    assert text(left=134.4) == "About 2:14 Left"
+    assert text(left=59.6, sure=True) == "1:00 Left"
+    assert text(left=48, sure=True, mix=20.2) == "0:48 Left, Mix Starts in 0:20"
+    assert text(left=9, sure=True, mix=0) == "0:09 Left, Mixing Now"
+    assert text(left=3725) == "About 62:05 Left"
 
 
 def test_window_says_when_it_is_still_listening_to_the_next_song():

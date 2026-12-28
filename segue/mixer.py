@@ -26,13 +26,13 @@ from .analysis import choppiness, drum_lag, harmony, level_db, solid_end
 from .effects import limit
 
 EFFECTS = {              # what can be switched off in Settings
-    "parts": "Part swap", "filter": "Filter sweep", "swap": "Bass swap", "chop": "Beat chop",
-    "echo": "Echo out", "build": "Loop build", "riser": "Riser", "spin": "Backspin",
-    "wash": "Reverb wash", "brake": "Tape stop",
-    "dive": "Low-pass dive", "jet": "Flanger", "gate": "Gate", "half": "Half-time",
+    "parts": "Part Swap", "filter": "Filter Sweep", "swap": "Bass Swap", "chop": "Beat Chop",
+    "echo": "Echo Out", "build": "Loop Build", "riser": "Riser", "spin": "Backspin",
+    "wash": "Reverb Wash", "brake": "Tape Stop",
+    "dive": "Low-Pass Dive", "jet": "Flanger", "gate": "Gate", "half": "Half-Time",
     "breakdown": "Breakdown", "phone": "Telephone", "scratch": "Scratch",
-    "reverse": "Reverse swell", "wind": "Wind-up", "freeze": "Freeze",
-    "key": "Key shift", "ride": "Tempo ride"}
+    "reverse": "Reverse Swell", "wind": "Wind-Up", "freeze": "Freeze",
+    "key": "Key Shift", "ride": "Tempo Ride"}
 # Styles for songs on one beat: a start value, and what each trait of the pair (Desk.traits) adds to it.
 # The start values are set so that each style wins about as often as a DJ would use it. On 107 pairs of
 # real songs (a0.19, eight styles): parts 23 %, filter 18, swap 14, riser 12, chop 9, build 8, echo 8, spin 5.
@@ -2000,7 +2000,7 @@ def _wash(p):
     end_f[-tail:] = np.cos(np.linspace(0, np.pi / 2, tail)) ** 2
     y = limit(old + new + d.wet * end_f[:, None])
     y[-SR // 10:] = b[-SR // 10:]
-    detail = f"Reverb wash, {(over + tail) / SR:.0f} s"
+    detail = f"Reverb Wash, {(over + tail) / SR:.0f} s"
     if shift:
         detail += f", key shifted {shift:+d}"
     beats = np.concatenate([ticks(p.ga if p.steady(p.ga) else None, p.a_lo - s0, 0, pre - 2 * SR),

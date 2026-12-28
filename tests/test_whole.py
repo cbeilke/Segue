@@ -153,7 +153,7 @@ def test_playlist_is_recorded_in_silence_and_mixed_when_it_ends():
     tracks = list(s.e.tracks)
     y = s.mix()
     how = [t.how for t in tracks[1:]]
-    assert all(h.startswith("Drop to drop") for h in how), how
+    assert all(h.startswith("Drop to Drop") for h in how), how
     x = np.abs(y).max(1)
     quiet = x[:len(x) // SR * SR].reshape(-1, SR).max(1)
     assert (quiet[1:-3] > 0.01).all()                           # no holes
@@ -175,7 +175,7 @@ def test_mix_without_edm_mode_throws_in_a_drop_where_it_fits():
     s.e.play_mix()
     tracks = list(s.e.tracks)
     s.mix()
-    assert tracks[1].how.startswith("Drop to drop") and tracks[1].dropped
+    assert tracks[1].how.startswith("Drop to Drop") and tracks[1].dropped
     assert tracks[2].how and not tracks[2].dropped              # the next one has no drop
 
 

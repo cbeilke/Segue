@@ -2,8 +2,8 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.03 (alpha 31)**, built on
-2026-12-27. `README.md` describes what it does for the listener.
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.04 (alpha 32)**, built on
+2026-12-28. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
 Music or a way to hear the result. a0.5 was built and tested on Windows 11 with an NVIDIA card.
@@ -68,7 +68,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 982 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 1049 tests, about 10 minutes with 10 workers in 40 parts
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -101,7 +101,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a1.03 dist/Segue-a1.03-Setup.exe dist/Segue-a1.03-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.03 (alpha 31)"
+    gh release create a1.04 dist/Segue-a1.04-Setup.exe dist/Segue-a1.04-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.04 (alpha 32)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -125,7 +125,7 @@ damaged file, not a hijacked GitHub account, because nothing is signed.
 | `segue/update.py` | Looks for a newer release on GitHub, downloads its Patch and starts it with `/UPDATE`, which waits for the app to close and opens it again |
 | `segue/ui.py`, `settings.py`, `check.py` | Window, settings, "Check Segue setup" |
 | `segue/decks.py` | Which song lies on which record deck, and all pictures of the decks (numpy only) |
-| `segue/stage.py` | Draws and moves the decks on the canvas of the window: records, arms, crossfader, glow, mouse |
+| `segue/stage.py` | Draws and moves the decks on the canvas of the window: records, arms, crossfader, glow, mouse; `Mini` for the mini player |
 | `segue/covers.py` | Decodes album covers with GDI+, by ctypes |
 | `docs/` | The guide for listeners: `guide.html`, and the PDF printed from it |
 | `installer/` | NSIS script, `Segue.exe` host (`launcher.c`), the package download during Setup (`packages.py`) |
@@ -232,6 +232,32 @@ Ideas that explain most of the code:
   with epilepsy. Covers come from the media session and stay in memory. A browser first shows the one of the song
   before (`media.LOOKS`). Tests share one main window per process: Windows sometimes fails to load Tk a second
   time.
+- **Settings while the music plays** (`App._apply`, `Engine.adjust`, `AudioIO.move`, since a1.04): Save used to make a new
+  engine, which threw the head start away even for one ticked box, as the listener pointed out. Now nothing starts
+  again. A longer head start needs a larger ring buffer: `Timeline.larger` makes a new one, because the planning thread reads
+  the old one without the lock. Mixes planned with the old settings are planned again if they are far enough away
+  (`_in_time`), also one that was being worked out (`wishes`). Drop to drop mixes stay, because the player has left the
+  old song for them. Devices are changed one stream at a time, and a device that fails leaves the old one playing.
+  `tests/test_live_settings.py`: 12 s after a Save the music is the same sample for sample, whatever was changed. On real
+  devices (speakers there and back, the cable opened anew, one that does not exist) a change took 0.05 s, without a dropout.
+- **Apps installed from Edge** (`media.WEB_APP`, since a1.04): Windows calls them after their website, such as
+  `music.youtube.com-5929C7FA_…!App`, while their sound comes from `msedge` (Chrome's are called `Chrome._crx_…`). So Segue followed
+  such a player only while it said that it played. At a pause or between two songs the sound was still metered for a moment, and
+  Segue went on by ear: "Song 1" came up as the next song, *Play* and *Pause* had no player to reach, and a pause was taken
+  for the end of the music, so the whole head start was played out. A listener saw all of that on a laptop. Now the
+  name counts as Edge's, and a player whose name tells nothing is kept for 5 s. The form of the name comes from another
+  project's notes, not from that laptop. `tests/test_edge_app.py` replays it: with the Edge name all three tests fail on a1.03.
+- **Behind the end of the capture** (`Engine._cut_silence`, since a1.04): the same laptop showed "-3 s ahead of you". When the
+  music stops, the silence at the end of the capture is cut off, and that also took the place where the mix into that
+  "Song 1" was to go on. In the replay a1.03 ends at -2.7 s (`tests/test_behind.py`). Neither change has been tried with the
+  real Edge app yet.
+- **The mini player** (`stage.Mini`, `App.switch`, since a1.04, asked for by the listener): the same decks at half the size, in the
+  same main window with another canvas, so there is one entry in the taskbar and `show_other_window` finds it. Its pictures are
+  those of the window, made half as large on the painter's thread (`decks.half`). Only the stage that is seen gets
+  `show` and `tick`; `follow` hands over where the records are. One line of text comes from what the window would say, and
+  `App.trouble` sends the listener back to it when something is wrong. Its records cannot be clicked, because a
+  click on the wrong one has cost a song before. It is not remembered: Segue always opens with the full window. A tick
+  takes 1 ms, 2 to 3 ms during a mix.
 - **Play now** (`Engine.start_now`, `_afford`, since a1.02): with 240 s of head start the listener pressed Play during the
   wait and took it for broken, because only the full head start began the music. Now it starts with what is stored,
   3 s at least (`EARLY`). Mixes planned during the wait count on the whole head start (a real drain was 41 s), so
@@ -414,6 +440,9 @@ Ideas that explain most of the code:
 
 ## Working here
 
+- Wording in the window, asked for by the listener: title case for buttons, headings, names of settings and effects, and short
+  lines such as the countdown (`ui.titled` does that for what a mix is made of). Ordinary sentences are for explanations,
+  hints and warnings only. A switch in Settings has a short name and a line that explains it (`ui.SWITCHES`).
 - The repository is public. Keep names, email addresses, local paths and logs out of it.
 - Say plainly what was tested, and what was only measured rather than heard.
 - Audio stays on this PC: nothing captured is written to disk or uploaded.

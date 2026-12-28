@@ -1,5 +1,6 @@
 """The window of a1.00: which record lies where, covers, the glow on the beat, and what a click does."""
 import asyncio
+import json
 import pathlib
 import subprocess
 import sys
@@ -106,6 +107,34 @@ def test_glow_leaves_the_records_dark():
     assert more[at, 2].argmax() == 0 and more[at, -3].argmin() == 1            # red on the left, magenta on the right
     later = g.picture(1 / decks.COLORS, 1) - plain
     assert later[at, 2].argmin() == 2 and later[at, -3].argmax() == 0          # a beat later yellow, and red there
+
+
+def test_glow_of_the_mini_player_is_the_same_at_half_the_size():
+    (x, y), _ = (decks.small(*at) for at in decks.AT)
+    x, y, far = int(x), int(y), decks.PLATTER // 2
+    g, plain = decks.Glow(True), decks.backdrop(decks.small_table()).astype(int)
+    assert plain.shape == (decks.MINI[1], decks.MINI[0], 3) and np.array_equal(g.picture(0.3, 0), plain)
+    more = g.picture(0, 1) - plain
+    assert more[y, x + 45].max() < 40 and more[y + far + 4, x].max() > 100
+    assert more[-3, 40].max() > 60 and more[2, 190].max() > 60                 # its own edges, not those of the window
+    assert np.abs(plain - decks.backdrop(decks.table())[decks.TOP::2, ::2][:decks.MINI[1]].astype(int)).mean() < 4
+
+
+def test_half_a_picture_keeps_its_colors_and_its_place():
+    x = np.zeros((8, 8, 4), np.uint8)
+    x[:, :3] = (200, 100, 40, 255)                              # an edge in the middle of a pixel of the small one
+    y = decks.half(x)
+    assert y.shape == (4, 4, 4) and y.dtype == np.uint8
+    assert y[0].tolist() == [[200, 100, 40, 255], [200, 100, 40, 128], [0, 0, 0, 0], [0, 0, 0, 0]]
+    for picture in (decks.label(decks.plain_label(1, (9, 9, 9)), 0), decks.mark(30)[0], decks.arm(1.7)):
+        assert picture.shape[0] % 2 == picture.shape[1] % 2 == 0               # or it would sit half a pixel off
+
+
+def test_sign_shows_bars_or_a_triangle():
+    bars, triangle = decks.sign(True).astype(int), decks.sign(False).astype(int)
+    assert bars[22, 22, 0] > 200 > 60 > triangle[22, 22, 0]     # between the bars there is a gap
+    assert bars[22, 16, 0] < 60 and triangle[14, 30, 0] > 200 and bars[0, 0, 3] == triangle[0, 0, 3] == 0
+    assert (decks.sign(True, True)[4, 22] > decks.sign(True)[4, 22])[1]        # lighter under the mouse
 
 
 # --- beats of a mix --------------------------------------------------------------------------------
@@ -459,9 +488,16 @@ def window(root, monkeypatch):
     now = SimpleNamespace(status=None)
     a.engine = SimpleNamespace(status=lambda: now.status, hunt=None, skip=False, whole=False, state="playing",
                                tracks=[A, B], ended=False, paused=False, last_note="", noted=0, edm=False)
-    a.now = now
+    a.engine.adjust = lambda lead, max_blend, random_length, effects, vary: a.engine.__dict__.update(
+        lead=lead, max_blend=max_blend, random_length=random_length, effects=effects, vary=vary)
+    a.using = ["CABLE Output", "Speakers"]
+    a.now, wrong = now, []
+    monkeypatch.setattr(root, "report_callback_exception", lambda *e: wrong.append(e))
     yield a
-    a.stage.close()
+    assert not wrong                                # Tk only prints what goes wrong behind a button
+    for s in (a.full, a.mini):
+        if s:
+            s.close()
     a.root.destroy()
 
 
@@ -476,7 +512,7 @@ def test_play_button_during_the_wait_starts_the_music(window):
     a.engine.resume = lambda **k: did.append("resume")
     a.engine.state, a.now.status = "buffering", Status("buffering", 30, 240, A, None)
     a._show()
-    assert a.play["text"] == "Play now" and sum(b.winfo_reqwidth() + 8 for b in a.row) < decks.W - 16
+    assert a.play["text"] == "Play Now" and sum(b.winfo_reqwidth() + 8 for b in a.row) < decks.W - 16
     a.play.invoke()
     assert did == ["start"]
     a.engine.paused = True                                      # the music app stands still as well then
@@ -492,19 +528,19 @@ def test_window_shows_the_songs_the_countdown_and_the_progress(window):
     a, m = window, splice()
     a.now.status = Status("playing", 60, 120, A, B, left=74, sure=True, mix=52)
     a._show()
-    assert a.stage.decks.songs == [A, B] and a.left["text"] == "1:14 left, mix starts in 0:52"
-    assert a.bar["value"] == 0.5 and a.lead["text"] == "60 s ahead of you"
-    assert buttons(a)[:3] == ["Pause", "Mix to next", "Drop to drop"] and buttons(a)[-1] == "Settings"
-    B.how = "Bass swap, 16 bars"
+    assert a.stage.decks.songs == [A, B] and a.left["text"] == "1:14 Left, Mix Starts in 0:52"
+    assert a.bar["value"] == 0.5 and a.lead["text"] == "60 s Ahead of You"
+    assert buttons(a)[:3] == ["Pause", "Mix to Next", "Drop to Drop"] and buttons(a)[-1] == "Settings"
+    B.how = "Bass Swap, 16 bars"
     a._show()
-    assert a.how["text"] == "Next mix: Bass swap, 16 bars"
+    assert a.how["text"] == "Next Mix: Bass Swap, 16 Bars"
     a.now.status = Status("playing", 60, 120, A, B, left=8, sure=True, mix=0, mixing=m, into=SR)
     a._show()
-    assert a.how["text"] == "Mixing now: Bass swap, 16 bars" and a.stage.decks.mixing
+    assert a.how["text"] == "Mixing Now: Bass Swap, 16 Bars" and a.stage.decks.mixing
     assert abs(a.stage.mix[1] - 0.9 * SR) < 2                   # what is heard is 0.1 s behind the engine
     a.now.status = Status("playing", 60, 120, B, C, left=90, mixing=m, into=11 * SR)
     a._show()
-    assert a.stage.decks.songs == [A, B] and a.how["text"] == "Mixing now: Bass swap, 16 bars"
+    assert a.stage.decks.songs == [A, B] and a.how["text"] == "Mixing Now: Bass Swap, 16 Bars"
     B.how = ""
 
 
@@ -513,10 +549,10 @@ def test_window_while_it_listens_first_and_when_something_is_missing(window):
     a.engine.whole, a.engine.state = True, "recording"
     a.now.status = Status("recording", 0, 120, songs=2, seconds=400, whole=True)
     a._show()
-    assert a.title["text"] == "2 songs, 6:40 recorded" and "Cancel" in buttons(a) and "Play the mix" in buttons(a)
+    assert a.title["text"] == "2 Songs, 6:40 Recorded" and "Cancel" in buttons(a) and "Play the Mix" in buttons(a)
     assert a.lead["text"] == ""
-    for seconds, text in ((41000, "about 11.5 more hours"), (5500, "about 1.5 more hours"),
-                          (3000, "about 50 more minutes"), (200, "a few more minutes")):
+    for seconds, text in ((41000, "About 11.5 More Hours"), (5500, "About 1.5 More Hours"),
+                          (3000, "About 50 More Minutes"), (200, "a Few More Minutes")):
         a.now.status.room = seconds
         a._show()
         assert f"Room for {text}" in a.lead["text"]
@@ -526,11 +562,149 @@ def test_window_while_it_listens_first_and_when_something_is_missing(window):
     a.engine.state = "playing"
     a.now.status = Status("paused", 400, 120, B, C, songs=2, seconds=400, whole=True, ready=True)
     a._show()
-    assert a.state["text"] == "The mix is ready" and "Press Play" in a.how["text"] and a.play["text"] == "Play"
+    assert a.state["text"] == "The Mix Is Ready" and "Press Play" in a.how["text"] and a.play["text"] == "Play"
     a.io, a.problem = None, "cable"
     a._show()
-    assert buttons(a) == ["Get VB-CABLE", "Try again", "Settings"] and a.title["text"] == "Setup needed"
+    assert buttons(a) == ["Get VB-CABLE", "Try Again", "Settings"] and a.title["text"] == "Setup Needed"
     assert a.canvas.itemcget(a.bar_at, "state") == "hidden" and a.stage.decks.songs == [None, None]
+
+
+def test_mini_player_goes_on_with_the_same_songs(window, monkeypatch):
+    a, did = window, []
+    a.engine.hold, a.engine.resume = lambda: did.append("hold"), lambda **k: did.append("resume")
+    a.engine.next = lambda: did.append("next")
+    a.media.play = lambda: did.append("player")
+    a.now.status = Status("playing", 60, 120, A, B, left=74, sure=True, mix=52, through=0.5)
+    a._show()
+    a.stage.angle, a.stage.speed, a.stage.fader = [77.0, 0.0], [150.0, 0.0], 0.0
+    a.shrink.invoke()
+    m = a.stage
+    assert m is a.mini and m.decks is a.full.decks and m.decks.songs == [A, B]
+    assert m.angle == [77.0, 0.0] and m.speed == [150.0, 0.0]                  # the record turns on, and does not jump
+    assert a.root.attributes("-topmost") == 1 and a.little.winfo_manager() == "pack" and not a.canvas.winfo_manager()
+    assert [t["text"] for t in m.titles] == ["Aaa", "Bbb"]
+    assert m.line["text"] == "1:14 Left, Mix Starts in 0:52"
+    assert m.pauses and a.little.itemcget(m.button, "state") == "normal"
+    m.on_play()
+    a.engine.paused, a.now.status.state = True, "paused"
+    a._show()
+    assert not m.pauses and m.line["text"] == "1:14 Left, Mix Starts in 0:52"
+    m.on_play()
+    assert did == ["hold", "resume", "player"]
+    a.engine.paused = False
+    a.now.status = Status("playing", 60, 120, B, C, left=90, mixing=splice(), into=11 * SR)    # a song later
+    a._show()
+    a.grow.invoke()
+    assert a.stage is a.full and a.full.decks.live == 1 and a.full.titles[1]["text"] == "Bbb"
+    assert not a.root.attributes("-topmost") and a.canvas.winfo_manager() == "pack" and not a.little.winfo_manager()
+
+
+def test_mini_player_and_window_remember_where_they_were(window, monkeypatch):
+    a, r = window, window.root
+    a.now.status = Status("waiting", 0, 120)
+    r.geometry("+120+90")
+    r.update_idletasks()
+    a.switch()
+    r.update_idletasks()
+    assert r.geometry().endswith("+120+90")                     # the first time it comes up where the window was
+    r.geometry("+700+500")
+    r.update_idletasks()
+    for place in ("+120+90", "+700+500"):
+        a.switch()
+        r.update_idletasks()
+        assert r.geometry().endswith(place)
+
+
+def test_mini_player_says_in_one_line_what_goes_on(window):
+    a = window
+    a.now.status = Status("waiting", 0, 120)
+    a._show()
+    a.switch()
+    line, m = (lambda: (a._show(), a.mini.line["text"])[1]), a.mini
+    assert line() == "Press Play in Your Music App"
+    a.media.f.playing, a.io.level = True, 0.0
+    assert "No sound yet" in line() and m.line["fill"] == ui.WARN
+    a.media.f.playing, a.media.elsewhere = False, "Spotify"
+    assert "Not playing through Segue" in line()
+    a.media.elsewhere = ""
+    a.engine.state, a.now.status = "buffering", Status("buffering", 47, 120, A, None)
+    assert line() == "Music Starts in 73 s" and not m.pauses and m.line["fill"] == ui.TEXT
+    a.engine.state, a.now.status = "playing", Status("playing", 90, 120, A, None)
+    assert line() == "Now Playing" and m.pauses                 # how long the song is, is not known yet
+    a.now.status = Status("playing", 90, 120, A, B, left=8, sure=True, mix=0, mixing=splice(), into=SR)
+    assert line() == "0:08 Left, Mixing Now"
+    a.engine.whole, a.now.status = True, Status("paused", 400, 120, B, C, left=60, whole=True, ready=True)
+    assert line() == "The Mix Is Ready" and not m.pauses
+    a.engine.state, a.now.status = "recording", Status("recording", 0, 120, songs=2, seconds=400, whole=True)
+    assert line() == "2 Songs, 6:40 Recorded" and m.titles[m.decks.live]["text"] == "Bbb"
+    a.engine.state = "planning"
+    a.now.status = Status("planning", 0, 120, songs=2, seconds=400, whole=True)
+    assert line() == "Planning the Mix"
+    a.engine.whole, a.io, a.problem = False, None, "cable"
+    assert line() == "Setup Needed" and m.line["fill"] == ui.WARN
+    assert a.little.itemcget(m.button, "state") == "hidden"     # there is nothing to play
+    a.switch()
+    assert a.canvas.itemcget(a.shrink_at, "state") == "hidden"  # the help is needed now
+
+
+def test_mini_player_can_be_opened_during_a_mix(show, monkeypatch):
+    """Its pictures are not there yet then, and the glow has long begun."""
+    class Slow(Quiet):
+        late = []
+
+        def ask(self, name, work, first=5):
+            self.late.append((name, work))
+    monkeypatch.setattr(stage, "full_screen", lambda: False)
+    m = splice()
+    show.show(A, B, going=True)
+    move(show, monkeypatch, 6)                                  # until all pictures of the window are there
+    for k in range(60):
+        show.show(A, B, m, int(k * 0.05 * SR), True, 0.9)
+        move(show, monkeypatch, 0.05)
+    assert show.lit == 1
+    c = tk.Canvas(show.c.master, width=decks.MINI[0], height=decks.MINI[1])
+    s = stage.Mini(c, painter=Slow())
+    s.clock = show.clock
+    s.follow(show)
+    for k in range(60, 80):
+        s.show(A, B, m, int(k * 0.05 * SR), True, 0.9)
+        move(s, monkeypatch, 0.05)
+    assert s.lamp is None and s.shown[s.back] is s.pictures["back", (False, False)][0]
+    for name, work in Slow.late:
+        Quiet.ask(s.painter, name, work)
+    for k in range(80, 180):
+        s.show(A, B, m, int(k * 0.05 * SR), True, 0.9)
+        move(s, monkeypatch, 0.05)
+    assert s.lit == 1 and s.shown[s.back] is s.lamp and s.titles[0]["text"] == "Aaa"
+    assert abs(s.fader - show.fader) < 0.5 and s.speed == [decks.SPEED] * 2
+    s.close()
+    c.destroy()
+
+
+def test_records_of_the_mini_player_cannot_be_clicked(root, monkeypatch):
+    c, did = tk.Canvas(root, width=decks.MINI[0], height=decks.MINI[1]), []
+    s = stage.Mini(c, lambda key: None, lambda: did.append("play"), lambda: did.append("next"), did.append, painter=Quiet())
+    s.clock, s.at, s.looked = 100.0, 100.0, 0.0
+    monkeypatch.setattr(stage, "full_screen", lambda: False)
+    s.show(A, B, going=True, through=0.5)
+    move(s, monkeypatch, 6)
+    assert s.speed == [decks.SPEED, 0] and s.reach[0] < decks.needle(0.4)
+    assert s.shown[s.labels[0]].width() == decks.LABEL + 2 and s.shown[s.back].height() == decks.MINI[1]
+    for i, (x, y) in enumerate(s.middles):                      # everything lies on its deck
+        assert c.coords(s.labels[i]) == [x, y] and np.hypot(*np.subtract(c.coords(s.marks[i]), (x, y))) < decks.R / 2
+        for name in ("<Motion>", "<Button-1>", "<ButtonRelease-1>"):
+            c.event_generate(name, x=int(x), y=int(y))
+    assert not did
+    m = splice()
+    for k in range(60):
+        s.show(A, B, m, int(k * 0.05 * SR), True, 0.9)
+        move(s, monkeypatch, 0.05)
+    assert s.lit == 1 and s.shown[s.back] is s.lamp and (s.lamp.width(), s.lamp.height()) == decks.MINI
+    s.press(True)
+    s._touch(True)
+    assert s.shown[s.button] is s.signs[True, True] and c["cursor"] == "hand2"
+    s.close()
+    c.destroy()
 
 
 def test_hints_say_what_a_button_does(window):
@@ -538,7 +712,7 @@ def test_hints_say_what_a_button_does(window):
     a.now.status = Status("waiting", 0, 120)
     a._show()
     assert a.about["text"] == "AI runs on a card"
-    for b in (a.play, a.skip, a.drop, a.edm, a.first, a.cancel, a.setup):
+    for b in (a.play, a.skip, a.drop, a.edm, a.first, a.cancel, a.setup, a.shrink):
         b.event_generate("<Enter>")
         a._show()
         assert a.about["text"] == a.hint != ""
@@ -562,7 +736,7 @@ def test_length_of_the_mixes_can_be_left_to_chance(window, monkeypatch):
         said = {str(x["text"]): x for x in parts(w) if x.winfo_class() == "TButton"}
         slider = next(x for x in parts(w) if x.winfo_class() == "Scale" and int(x["to"]) == 40)
         assert slider["state"] == ("normal" if on else "disabled")
-        said["Random: off" if on else "Random: on"].invoke()
+        said["Random: Off" if on else "Random: On"].invoke()
         assert slider["state"] == ("disabled" if on else "normal")
         said["Save"].invoke()
         assert window.cfg.random_length == window.engine.random_length == on
@@ -585,9 +759,78 @@ def test_repeats_can_be_allowed_in_settings(window, monkeypatch):
         # has to fit a laptop with 768 lines, between the title bar and the taskbar
         assert w.winfo_reqheight() <= 688 * w.winfo_fpixels("1i") / 96
         said = {str(x["text"]): x for x in parts(w) if x.winfo_class() in ("TButton", "TCheckbutton")}
-        said["Never play the same kind of mix twice in a row"].invoke()
+        said["Mix Variety"].invoke()
         said["Save"].invoke()
         assert window.cfg.vary == window.engine.vary == on
+
+
+@pytest.fixture
+def head_start(window, monkeypatch):
+    """Opens Settings with a head start: the slider, the field beside it, and Save."""
+    monkeypatch.setattr(ui.devices, "list_devices", lambda: ({"CABLE Output": 1}, {"Speakers": 2}))
+    monkeypatch.setattr(ui.devices, "default_output", lambda: "Speakers")
+    monkeypatch.setattr(type(window.cfg), "save", lambda self: None)
+
+    def parts(w):
+        return [w] + [x for c in w.winfo_children() for x in parts(c)]
+
+    def open_(lead):
+        window.cfg.lead = lead
+        w = window.settings()
+        w.withdraw()
+        slider = next(x for x in parts(w) if x.winfo_class() == "Scale" and int(x["from"]) == 45)
+        field, = (x for x in parts(w) if x.winfo_class() == "TEntry")
+        return slider, field, next(x for x in parts(w) if x.winfo_class() == "TButton" and str(x["text"]) == "Save")
+    return open_
+
+
+def write(field, text):
+    """As from the keyboard: one character after the other, each of which can be refused."""
+    field.delete(0, "end")
+    for c in text:
+        field.insert("end", c)
+
+
+def test_head_start_can_be_typed(window, head_start):
+    slider, field, save = head_start(60)
+    assert (field.get(), slider.get(), int(slider["to"])) == ("60", 60, 250)
+    seen = []
+    field.delete(0, "end")
+    for c in "137":
+        field.insert("end", c)
+        seen.append((slider.get(), field["style"]))
+    # 1 and 13 are on the way to a number, so the slider waits for them
+    assert seen == [(60, "Wrong.TEntry"), (60, "Wrong.TEntry"), (137, "TEntry")]
+    slider.set(201)
+    window.root.update_idletasks()
+    assert field.get() == "201" and field["style"] == "TEntry"
+    write(field, "250")
+    save.invoke()
+    assert window.cfg.lead == 250
+
+
+@pytest.mark.parametrize("text, lead", [("45", 45), ("250", 250), ("44", 45), ("251", 250), ("0", 45), ("999", 250),
+                                        ("090", 90), ("", 60), ("9x0", 90), ("-90", 90), ("90.5", 250), ("1200", 120)])
+def test_what_is_typed_as_head_start_becomes_a_number_in_the_range(window, head_start, text, lead):
+    slider, field, save = head_start(60)
+    write(field, text)
+    save.invoke()                                                   # without leaving the field first
+    assert window.cfg.lead == lead and type(window.cfg.lead) is int
+
+
+def test_leaving_the_field_shows_the_number_that_counts(head_start):
+    slider, field, _ = head_start(60)
+    for text, lead in (("300", 250), ("7", 45), ("90", 90), ("", 90)):
+        write(field, text)
+        field.event_generate("<FocusOut>")
+        assert field.get() == str(lead) == str(slider.get()) and field["style"] == "TEntry"
+
+
+def test_head_start_from_the_settings_file_stays_in_the_range(monkeypatch, tmp_path):
+    monkeypatch.setattr(st, "HOME", tmp_path)
+    for lead, kept in ((250, 250), (240, 240), (45, 45), (600, 250), (3, 45)):
+        (tmp_path / "settings.json").write_text(json.dumps(dict(lead=lead)), "utf-8")
+        assert st.Settings.load().lead == kept
 
 
 def test_a_picture_that_fails_does_not_stop_the_window(window, monkeypatch):

@@ -1,4 +1,4 @@
-"""Drop to drop: finding drops, mixing two of them, and the button that asks for it."""
+"""Drop to Drop: finding drops, mixing two of them, and the button that asks for it."""
 from dataclasses import replace
 
 import numpy as np
@@ -62,7 +62,7 @@ def pair(bpm_a, bpm_b, root=45):
 def test_new_drop_lands_where_the_old_one_was_due(bpm_a, bpm_b, root):
     tl, at = pair(bpm_a, bpm_b, root)
     s = mix_drops(tl, Drums(), *at, 10 * SR)
-    assert s.detail.startswith("Drop to drop")
+    assert s.detail.startswith("Drop to Drop")
     n = s.b_at
     low = fx.band(s.audio, 35, 150)
 
@@ -114,7 +114,7 @@ def hunt(a, b, lead=90, press=2, more=lambda s: None, edm=False):
 
 def test_button_mixes_drop_into_drop():
     s, asked = hunt(edm(128, times=3)[0], edm(126, seed=5)[0])
-    assert s.e.tracks[-1].how.startswith("Drop to drop") and len(asked) == 1
+    assert s.e.tracks[-1].how.startswith("Drop to Drop") and len(asked) == 1
     assert s.e.hunt is None and not s.e.skip and s.e.lead > 21 * SR
 
 
@@ -141,7 +141,7 @@ def test_button_says_when_the_head_start_is_too_small():
 def test_edm_mode_mixes_drops_after_one_was_heard():
     a, drops = edm(128, times=3)
     s, asked = hunt(a, edm(126, seed=5)[0], edm=True)
-    assert s.e.tracks[-1].how.startswith("Drop to drop") and s.e.tracks[-1].dropped
+    assert s.e.tracks[-1].how.startswith("Drop to Drop") and s.e.tracks[-1].dropped
     assert drops[1] < asked[0] < drops[2]                     # not at the first drop of the song
 
 
@@ -162,7 +162,7 @@ def test_edm_mode_with_the_next_song_already_captured():
     s.e.listener.stems = lambda x: mixes.append(len(x)) or ears(x)
     while s.e.state != "playing" or not (s.e.status().now and s.e.status().now.title == "Song 1"):
         s.step()
-    assert s.e.tracks[1].how.startswith("Drop to drop")
+    assert s.e.tracks[1].how.startswith("Drop to Drop")
     assert len(mixes) <= 4                                    # planned once, not over and over
 
 
@@ -272,4 +272,4 @@ def test_next_song_that_begins_by_itself_can_still_be_mixed_at_a_drop(pause):
         s.e.resume()
     while s.t < len(s.src) and not (s.e.tracks[-1].title == "Song 1" and s.e.tracks[-1].state == "done"):
         s.step()
-    assert s.e.tracks[-1].how.startswith("Drop to drop"), (s.e.tracks[-1].how, s.e.last_note)
+    assert s.e.tracks[-1].how.startswith("Drop to Drop"), (s.e.tracks[-1].how, s.e.last_note)

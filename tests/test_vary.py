@@ -158,7 +158,7 @@ def test_drop_to_drop_is_worth_less_soon_after_another():
 
 def test_a_mix_that_is_taken_back_no_longer_counts():
     e = engine.Engine(L)
-    t = Track("b", state="done", how="Echo out", kind="echo")
+    t = Track("b", state="done", how="Echo Out", kind="echo")
     e._replan(t)
     assert (t.state, t.how, t.kind) == ("located", "", "")
 

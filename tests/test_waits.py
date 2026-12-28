@@ -193,17 +193,17 @@ def test_the_window_says_what_it_waits_for(monkeypatch):
         setattr(a, name, Widget())
     shown = []
     a.stage = SimpleNamespace(decks=Decks(), show=lambda now=None, *rest: shown.append(now))
-    a.hint, a.bar_at, a._arrange = "", 0, lambda *buttons: None
+    a.hint, a.bar_at, a.shrink_at, a.mini, a._arrange = "", 0, 0, None, lambda *buttons: None
     a.engine, a.io, a.media = p.e, SimpleNamespace(level=1), SimpleNamespace(error="", f=p.f, elsewhere="")
     a.listener, a.loading, a.problem = SimpleNamespace(hardware="", notes=[]), "", ""
     a._show()
-    assert a.title["text"].startswith("Music starts in 30") and a.artist["text"].startswith("Listening ahead. Play now")
-    assert a.play["text"] == "Play now"
+    assert a.title["text"].startswith("Music Starts in 30") and a.artist["text"].startswith("Listening ahead. Play Now")
+    assert a.play["text"] == "Play Now"
     assert shown[-1].title == "A"                               # it lies on a deck already
     p.run(10, there=False)
     a._show()
-    assert a.title["text"] == "The music has stopped"
+    assert a.title["text"] == "The Music Has Stopped"
     assert a.artist["text"] == "Waiting for it to go on. What is stored plays in 13 s"
     p.run(5, B, "B")
     a._show()
-    assert a.title["text"].startswith("Music starts in 2")
+    assert a.title["text"].startswith("Music Starts in 2")

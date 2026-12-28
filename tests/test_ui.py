@@ -64,7 +64,7 @@ def test_stream_that_does_not_start_is_reported(app, monkeypatch):
     assert app.io is None and "device is in use" in app.problem
     assert not Media.made[-1].running
     monkeypatch.setattr(IO, "broken", False)
-    app.start()                       # "Try again" works once the device is free
+    app.start()                       # "Try Again" works once the device is free
     assert app.io.running and not app.problem
 
 
@@ -106,7 +106,7 @@ def test_edm_mode_is_kept_and_reaches_the_engine(app, monkeypatch):
     app.start()
     assert not app.engine.edm
     app.edm_mode()
-    assert app.engine.edm and saved == [True] and shown == ["EDM mode: on"]
+    assert app.engine.edm and saved == [True] and shown == ["EDM Mode: On"]
     app.start()                       # a restart of the sound, as after a change of settings
     assert app.engine.edm
     app.edm_mode()

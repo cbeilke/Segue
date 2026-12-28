@@ -16,6 +16,8 @@ PLAYERS = ("applemusic", "appleinc.apple", "itunes")
 # Programs whose name is part of the name that Windows gives their player
 KNOWN = PLAYERS + ("chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "spotify", "tidal")
 HASHES = {"308046b0af4a39cb": "firefox"}
+# An app that was installed from Edge is called after its website, such as music.youtube.com-5929C7FA_a7c0dqx4dpjha!App
+WEB_APP = re.compile(r"((?:[\w-]+\.)+[a-z]{2,})-\w+!app", re.I)
 # What a browser shows as the artist until the page has said what is playing
 PAGE = re.compile(r"(https?://)?([\w-]+\.)+(com|net|org|tv|fm|io|app)/?", re.I)
 GAP, SHORTEST = 1.0, 45.0  # without titles: silence between two songs, and the least from one to the next
@@ -46,7 +48,7 @@ def _plain(name):
 
 def plays_into(app, programs):
     """Whether the player with this name is one of the programs; None when its name does not tell."""
-    name = _plain(app)
+    name = _plain(app) + ("msedge" if WEB_APP.fullmatch(app) else "")
     if any(len(_plain(p)) > 2 and _plain(p) in name for p in programs):
         return True
     return False if any(_plain(k) in name for k in KNOWN) else None
@@ -75,10 +77,13 @@ def name_of(app):
     """A player's name for people."""
     name = _plain(app)
     for key, text in (("youtubemusic", "YouTube Music"), ("cinhimbnkk", "YouTube Music"),
+                      ("musicyoutubecom", "YouTube Music"),
                       ("chrome", "Chrome"), ("msedge", "Edge"), ("firefox", "Firefox"),
                       ("applemusic", "Apple Music"), ("spotify", "Spotify"), ("itunes", "iTunes")):
         if key in name:
             return text
+    if WEB_APP.fullmatch(app):
+        return WEB_APP.fullmatch(app)[1]
     return app.split("!")[0].split("_")[0].split(".")[-1].capitalize()
 
 
@@ -351,11 +356,13 @@ class MediaSession(threading.Thread):
             self.proven = app
         if app != self.app:
             # A player that says it plays gets time to be heard again: it may be between two songs.
-            # So does one that is not there for a moment, before its sound is followed by ear.
+            # So does one that is not there for a moment, before its sound is followed by ear. And so does one that
+            # has paused, if its name does not tell whether what is still heard comes from it.
             if self.wanted is None or self.wanted[0] != app:
                 self.wanted = app, now
             between = players.get(self.app) == PLAYING and self.app == self.proven
-            lost = self.app and self.app not in players and app not in players
+            lost = self.app and app not in players and \
+                (self.app not in players or plays_into(self.app, loud) is None)
             if now - self.wanted[1] < (5 if lost else 2 if between else 0):
                 return self.app
             log.info("following %s", name_of(app) if app else "nothing")

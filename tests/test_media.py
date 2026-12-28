@@ -152,6 +152,8 @@ YT_CHROME = "Chrome._crx_cinhimbnkkghhklpknlkffjgod"
 @pytest.mark.parametrize("app,program,name", [
     (APPLE, "applemusic", "Apple Music"), ("Chrome", "chrome", "Chrome"),
     (YT_CHROME, "chrome", "YouTube Music"), (YT_APP, "youtube-music-desktop-app", "YouTube Music"),
+    ("music.youtube.com-5929C7FA_a7c0dqx4dpjha!App", "msedge", "YouTube Music"),
+    ("open.example.com-1A2B3C4D_a7c0dqx4dpjha!App", "msedge", "open.example.com"),
     ("MSEdge", "msedge", "Edge"), ("308046B0AF4A39CB", "firefox", "Firefox"),
     ("Spotify.exe", "spotify", "Spotify")])
 def test_players_and_their_programs(app, program, name):

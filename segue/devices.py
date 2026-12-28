@@ -121,19 +121,36 @@ class AudioIO:
         self.begun = False       # something has been played
         self.running = True
         self.gain = 0.0
-        sd = _sd()
-
-        def extra(index):
-            api = sd.query_hostapis(sd.query_devices(index)["hostapi"])["name"]
-            return sd.WasapiSettings(auto_convert=True) if "WASAPI" in api else None
-        ch = min(2, sd.query_devices(in_index)["max_input_channels"])
-        self.streams = [
-            sd.InputStream(SR, BLOCK, in_index, ch, "float32", "high", extra(in_index),
-                           self._on_input),
-            sd.OutputStream(SR, BLOCK, out_index, 2, "float32", "high", extra(out_index),
-                            self._on_output)]
+        self.streams = [self._open(0, in_index), self._open(1, out_index)]
         self.threads = [threading.Thread(target=f, daemon=True, name=n) for f, n in
                         ((self._feed, "feed"), (self._fill, "fill"), (self._think, "think"))]
+
+    def _open(self, which, index):
+        """A stream from the device that is listened to (0), or to the speakers (1)."""
+        sd = _sd()
+        about = sd.query_devices(index)
+        extra = sd.WasapiSettings(auto_convert=True) \
+            if "WASAPI" in sd.query_hostapis(about["hostapi"])["name"] else None
+        if which == 0:
+            return sd.InputStream(SR, BLOCK, index, min(2, about["max_input_channels"]), "float32", "high", extra,
+                                  self._on_input)
+        return sd.OutputStream(SR, BLOCK, index, 2, "float32", "high", extra, self._on_output)
+
+    def move(self, which, index):
+        """Go on with another device to listen to (0) or to play through (1). The engine notices nothing of it, so
+        the music that is stored stays. If the new one does not work, the old one goes on, and the error is raised."""
+        new, old = self._open(which, index), self.streams[which]
+        old.stop()                # never both at once: they would share the blocks between them
+        if which == 1:
+            self.gain = 0.0       # fades in, or it would click
+        try:
+            new.start()
+        except Exception:
+            new.close()
+            old.start()
+            raise
+        self.streams[which] = new
+        old.close()
 
     def start(self):
         for t in self.threads:

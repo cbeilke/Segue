@@ -14,6 +14,8 @@ GLOW = 0.5                            # how strong the glow is
 COLORS = 6                            # of the glow, one per beat: red, yellow, green, cyan, blue, magenta
 INK = np.array([0x13, 0x14, 0x18], np.float32)
 TINTS = ((255, 90, 110), (92, 128, 255))  # of labels without a cover, left and right
+MINI = 380, 200                       # the mini player: the same decks at half the size,
+TOP = 36                              # without so much of the window above them
 
 
 class Decks:
@@ -98,6 +100,25 @@ def _bytes(color, alpha):
                           -1).round().astype(np.uint8)
 
 
+def half(x):
+    """A picture at half its size. Where it is transparent, a color counts by how much of it there is."""
+    x = np.asarray(x, np.float32)
+    h, w = x.shape[0] // 2, x.shape[1] // 2
+    if x.shape[2] == 4:
+        x = np.concatenate([x[..., :3] * x[..., 3:], x[..., 3:]], -1)
+    x = x[:2 * h, :2 * w].reshape(h, 2, w, 2, -1).mean((1, 3))
+    return x if x.shape[2] == 3 else _bytes(x[..., :3] / np.maximum(x[..., 3:], 1e-6), x[..., 3] / 255)
+
+
+def small(x, y):
+    """Where a place in the window is in the mini player."""
+    return x / 2, (y - TOP) / 2
+
+
+def small_table(records=(True, True)):
+    return half(table(records)[TOP:TOP + 2 * MINI[1]])
+
+
 def table(records=(True, True)):
     """The window without its glow: both platters, with or without a record on them."""
     x = np.zeros((H, W, 3), np.float32) + INK
@@ -125,18 +146,18 @@ def table(records=(True, True)):
     return x
 
 
-def light():
+def light(w=W, h=H, at=AT, size=1.0):
     """How much of the glow every pixel gets, 0 to 1: from the edges of the window, and around both records."""
-    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
     dark = 1.0                                # how little arrives from the four edges, without seams in the corners
-    for far in (x, W - 1 - x, y, H - 1 - y):
-        dark = dark * (1 - 0.6 * np.exp(-far / 46))
+    for far in (x, w - 1 - x, y, h - 1 - y):
+        dark = dark * (1 - 0.6 * np.exp(-far / (46 * size)))
     much = 1.1 - 0.98 * dark
-    for cx, cy in AT:
-        r = _grid(W, H, cx, cy)[2]
-        much = much + 0.62 * np.exp(-np.maximum(0, r - PLATTER) / 34) * _inside(r - PLATTER)
-    for cx, cy in AT:
-        much = much * (1 - 0.86 * _inside(PLATTER - _grid(W, H, cx, cy)[2]))
+    for cx, cy in at:
+        r = _grid(w, h, cx, cy)[2]
+        much = much + 0.62 * np.exp(-np.maximum(0, r - PLATTER * size) / (34 * size)) * _inside(r - PLATTER * size)
+    for cx, cy in at:
+        much = much * (1 - 0.86 * _inside(PLATTER * size - _grid(w, h, cx, cy)[2]))
     return np.minimum(much, 1)[..., None]
 
 
@@ -145,7 +166,7 @@ _NOISE = np.random.default_rng(1).uniform(-0.5, 0.5, (H, W, 1)).astype(np.float3
 
 def backdrop(base):
     """A whole window without the glow, as bytes. The noise hides the steps between dark shades."""
-    return np.clip(base + _NOISE + 0.5, 0, 255).astype(np.uint8)
+    return np.clip(base + _NOISE[:base.shape[0], :base.shape[1]] + 0.5, 0, 255).astype(np.uint8)
 
 
 def rainbow(hue):
@@ -158,12 +179,13 @@ def rainbow(hue):
 class Glow:
     """The window during a mix. Its colors flow, so each picture is worked out when it is needed (2 ms)."""
 
-    def __init__(self):
-        base = table((True, True))
-        self.much = (light() * (1 - base / 400)).astype(np.float32)
-        self.base = (base + _NOISE + 0.5).astype(np.float32)
+    def __init__(self, mini=False):
+        base, much = (small_table(), light(*MINI, [small(*at) for at in AT], 0.5)) if mini else (table(), light())
+        h, w = base.shape[:2]
+        self.much = (much * (1 - base / 400)).astype(np.float32)
+        self.base = (base + _NOISE[:h, :w] + 0.5).astype(np.float32)
         self.x = np.zeros_like(self.base)
-        self.across = np.linspace(0, -1 / COLORS, W)     # a color arrives at the right edge a beat after the left one
+        self.across = np.linspace(0, -1 / COLORS, w)     # a color arrives at the right edge a beat after the left one
 
     def picture(self, hue, level):
         color = (level * rainbow(hue + self.across)).astype(np.float32)
@@ -266,3 +288,15 @@ def ring(color):
     r = _grid(n, n, n / 2, n / 2)[2]
     a = np.maximum(_inside(1.3 - np.abs(r - PLATTER - 2)), 0.28 * np.exp(-np.abs(r - PLATTER - 2) / 2.5))
     return _bytes(np.zeros((n, n, 3), np.float32) + np.asarray(color, np.float32), a)
+
+
+def sign(going, over=False):
+    """The round button of the mini player: two bars while there is music to pause, otherwise a triangle."""
+    n = 44
+    x, y, r = _grid(n, n, n / 2, n / 2)
+    if going:
+        shape = np.minimum(2.6 - np.abs(np.abs(x) - 5.2), 8.5 - np.abs(y))
+    else:
+        shape = np.minimum(x + 5.5, ((10.5 - x) * 9.5 - np.abs(y) * 16) / np.hypot(9.5, 16))
+    color = _over(np.zeros((n, n, 3), np.float32) + ((255, 123, 139) if over else TINTS[0]), INK, _inside(shape))
+    return _bytes(color, _inside(20.5 - r))

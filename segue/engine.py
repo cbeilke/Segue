@@ -172,7 +172,34 @@ class Engine:
         self.hunt = None           # looking for two drops to mix
         self.edm = edm             # do so in every song
         self.took = 6.0            # seconds that planning takes
+        self.wishes = 0            # how often the settings for mixes have been changed
         self.last_note, self.noted = "", 0  # why a drop to drop mix was not possible, and when
+
+    def adjust(self, lead, max_blend, random_length, effects, vary):
+        """Other settings while it runs. What is stored stays, and what is heard goes on. Mixes that are planned
+        already are planned again, except for those that are due soon and from drop to drop: the player has left the
+        old song for these."""
+        with self.lock:
+            self.target = int(lead * SR)
+            if not self.whole:         # a recording has all the room there is
+                self.tl = self.tl.larger(lead + 180)
+            old = self.max_blend, self.random_length, tuple(self.effects), self.vary
+            new = max_blend, random_length, tuple(effects), vary
+            self.max_blend, self.random_length, self.effects, self.vary = new
+            if new == old:
+                return
+            self.wishes += 1
+            again = [] if self.skip else [s for s in self.pending if s.kind != "drop" and self._in_time(s.src_out)]
+            for s in again:
+                for t in self.tracks[1:]:
+                    if t.state == "done" and s.src_out <= t.start <= s.src_in:
+                        self._replan(t)
+            self.pending = [s for s in self.pending if not any(s is x for x in again)]
+        log.info("new settings for the mixes, %d planned again", len(again))
+
+    def _in_time(self, at):
+        """Whether a mix that starts there can still be planned again."""
+        return at - self._position() > max(20, 3 * self.took) * SR
 
     # -- capture side ---------------------------------------------------------------------------
     def feed(self, x):
@@ -282,8 +309,17 @@ class Engine:
             if self.filling or not self.paused:
                 self.paused, self.filling, self.asked_at = True, False, None
                 if not self.gate:
-                    self.tl.drop_trailing_silence(2.0, self.p)
+                    self._cut_silence(2.0)
                 self.gate = True
+
+    def _cut_silence(self, seconds):
+        """Cut silence off the end of the capture. The place where a mix that is planned or heard goes on has to stay,
+        or the listener would end up behind the end. A song that was found there is looked for again."""
+        planned = self.pending + ([self.splice] if self.splice is not None else [])
+        self.tl.drop_trailing_silence(seconds, max([self.p] + [s.src_in for s in planned]))
+        for t in self.tracks:
+            if t.state == "located" and t.start > self.tl.head:
+                t.state = "new"
 
     def stall(self):
         """The player has paused in the middle of a song by itself, and is about to be asked to go on. Until
@@ -293,8 +329,7 @@ class Engine:
                     self._silent() or self.whole and self.state != "recording":
                 return False
             if not self.gate:
-                planned = self.pending + ([self.splice] if self.splice is not None else [])
-                self.tl.drop_trailing_silence(6.0, max([self.p] + [s.src_in for s in planned]))
+                self._cut_silence(6.0)
             self.gate = True
             return True
 
@@ -338,7 +373,7 @@ class Engine:
                 self.filling = False
                 return
             if not self.ended and not self.gate:
-                self.tl.drop_trailing_silence(6.0, self.p)  # the wait for a song that did not come
+                self._cut_silence(6.0)  # the wait for a song that did not come
             if self.whole:  # more may follow; if nothing does, the mix starts
                 if self.state == "recording" and not self.gate:
                     self.gate, self.done = True, 0
@@ -760,7 +795,7 @@ class Engine:
             if song and not song.tried and self.splice is None and not self.skip and \
                     self.state == "playing" and self.lead >= DROP_LEAD * SR and \
                     self._near(self.tracks.index(song) + 1).get("drop") != 1 and self._make_way(song):
-                self.hunt = Hunt(song, auto=True, text="EDM mode: looking for a drop in this song")
+                self.hunt = Hunt(song, auto=True, text="EDM Mode: looking for a drop in this song")
 
     def _look_for_drops(self):
         """One step towards a drop to drop mix. The drop of this song is found while it is still far
@@ -897,7 +932,7 @@ class Engine:
         log.info("no drop to drop from %s: %s%s", h.song.title, why, kicks and f" (kicks {kicks})")
 
     def _say(self, why):
-        self.last_note, self.noted = f"No drop to drop this time: {why}.", time.monotonic()
+        self.last_note, self.noted = f"No Drop to Drop this time: {why}.", time.monotonic()
 
     def _locate(self, t):
         if self.tl.head < t.hint + int(2.5 * SR):
@@ -961,7 +996,7 @@ class Engine:
     def _prepare(self, i, t):
         prev, began = self.tracks[i - 1], time.monotonic()
         with self.lock:
-            t.state, near = "done", self._near(i)
+            t.state, near, wishes = "done", self._near(i), self.wishes
             lead, p = self.lead, self._position()
             still = self.state in ("waiting", "buffering") and not self.early and \
                 (not self.ended or self._may_return())
@@ -1013,11 +1048,16 @@ class Engine:
             a_start=prev.start)
         t.stems = None
         with self.lock:
+            if self.wishes != wishes and not leaving and self._in_time(t.prev_end if s is None else s.src_out):
+                return self._replan(t)  # the settings have been changed in the meantime
             if s is None:
                 t.how = "played straight through"
             elif s.src_out < self._position() + int(0.1 * SR):
                 t.how = "played straight through"
                 log.info("transition into %s was ready too late", t.title)
+            elif s.src_in > self.tl.head:  # the music has stopped meanwhile, and the silence was cut off
+                t.how = "played straight through"
+                log.info("%s stopped before the transition into it was ready", t.title)
             else:
                 self.pending.append(s)
                 self.pending.sort(key=lambda s: s.src_out)

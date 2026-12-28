@@ -45,6 +45,10 @@ class Record:
     def tail(self):
         return min(self.head, self.first * self.BLOCK)
 
+    def larger(self, seconds):
+        self.cap = max(self.cap, int(seconds * SR))
+        return self
+
     def append(self, x):
         while len(x):
             i, at = divmod(self.head, self.BLOCK)

@@ -46,7 +46,7 @@ def test_drops_of_one_rhythm_are_mixed_at_the_first_one_of_the_new_song(half, wa
     s, a, b = heard(half, half)
     assert s.e.tracks[-1].kind == "drop" and len(watch) == 1
     assert near(watch[0][0], a[2]) and near(watch[0][1], b[0])
-    line = next(r.getMessage() for r in caplog.records if "Drop to drop" in r.getMessage())
+    line = next(r.getMessage() for r in caplog.records if "Drop to Drop" in r.getMessage())
     assert "kicks" in line and "?" not in line
 
 

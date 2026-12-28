@@ -1,6 +1,7 @@
 """Draws the decks of decks.py in the window, and moves them: records that turn, tone arms, a crossfader, and
 a glow over the whole window that takes on a new color with each beat of a mix. Nearly all pictures are worked out ahead on a
-thread of their own and only swapped here, so that a moving window takes next to nothing from the sound."""
+thread of their own and only swapped here, so that a moving window takes next to nothing from the sound. `Mini` is
+the same at half the size, for the mini player."""
 import ctypes
 import logging
 import queue
@@ -93,6 +94,9 @@ def keep_awake():
 
 
 class Stage:
+    place, cut, table = staticmethod(lambda x, y: (x, y)), staticmethod(lambda x: x), staticmethod(D.table)
+    size, most, bends = 1.0, 4, 56         # most: how many new pictures are taken in at a time; bends: of the arm
+
     def __init__(self, canvas, cover=lambda key: None, on_play=lambda: None, on_next=lambda: None,
                  on_hint=lambda text: None, glow=True, painter=None):
         self.c, self.cover = canvas, cover
@@ -118,12 +122,18 @@ class Stage:
         self.down = None                   # (deck, when) the mouse was pressed on a record
         self.gripped = None                # (x, when) it was pressed on the crossfader
         self.woken = -1.0                  # when the window last came to the front
-        c = canvas
+        c, self.middles = canvas, [self.place(*at) for at in D.AT]
         self.back = c.create_image(0, 0, anchor="nw")
-        self.rings = [c.create_image(*at, state="hidden") for at in D.AT]
-        self.marks = [c.create_image(*at) for at in D.AT]
-        self.labels = [c.create_image(*at) for at in D.AT]
-        self.arms = [c.create_image(x + D.PIVOT[0] - D.HUB[0], y + D.PIVOT[1] - D.HUB[1], anchor="nw") for x, y in D.AT]
+        self.rings = [c.create_image(*at, state="hidden") for at in self.middles]
+        self.marks = [c.create_image(*at) for at in self.middles]
+        self.labels = [c.create_image(*at) for at in self.middles]
+        self.arms = [c.create_image(*self.place(x + D.PIVOT[0] - D.HUB[0], y + D.PIVOT[1] - D.HUB[1]), anchor="nw")
+                     for x, y in D.AT]
+        self._furnish(c)
+        self._start()
+
+    def _furnish(self, c):
+        """What there is besides the decks: names, the crossfader, and what the mouse does."""
         self.roles = [Words(c, x, 340, ("Segoe UI Semibold", 8), ACCENT, "n") for x, _ in D.AT]
         self.titles = [Words(c, x, 355, ("Segoe UI Semibold", 14), TEXT, "n", 264) for x, _ in D.AT]
         self.artists = [Words(c, x, 382, ("Segoe UI", 10), DIM, "n", 264) for x, _ in D.AT]
@@ -141,20 +151,19 @@ class Stage:
         c.bind("<B1-Motion>", self._dragged)
         c.bind("<ButtonRelease-1>", self._released)
         c.winfo_toplevel().bind("<FocusIn>", lambda e: self._woke(), "+")
-        self._start()
 
     def _start(self):
         """The pictures that are always the same."""
-        self.pictures["back", (False, False)] = [self._photo(D.ppm(D.backdrop(D.table((False, False)))))]
+        self.pictures["back", (False, False)] = [self._photo(D.ppm(D.backdrop(self.table((False, False)))))]
         self._put(self.back, self.pictures["back", (False, False)][0])
         for pair in ((True, True), (True, False), (False, True)):
-            self.painter.ask(("back", pair), lambda pair=pair: [D.ppm(D.backdrop(D.table(pair)))], 1)
-        self.steps = np.linspace(D.arm_angle(D.needle(None)), D.arm_angle(D.needle(1)), 56)
-        self.painter.ask("arm", lambda: (D.png(D.arm(a)) for a in self.steps), 2)
-        self.spots = [D.mark(i * 360 / D.FRAMES)[1:] for i in range(D.FRAMES)]
-        self.painter.ask("mark", lambda: (D.png(D.mark(i * 360 / D.FRAMES)[0]) for i in range(D.FRAMES)), 2)
+            self.painter.ask(("back", pair), lambda pair=pair: [D.ppm(D.backdrop(self.table(pair)))], 1)
+        self.steps = np.linspace(D.arm_angle(D.needle(None)), D.arm_angle(D.needle(1)), self.bends)
+        self.painter.ask("arm", lambda: (D.png(self.cut(D.arm(a))) for a in self.steps), 2)
+        self.spots = [[self.size * v for v in D.mark(i * 360 / D.FRAMES)[1:]] for i in range(D.FRAMES)]
+        self.painter.ask("mark", lambda: (D.png(self.cut(D.mark(i * 360 / D.FRAMES)[0])) for i in range(D.FRAMES)), 2)
         self.painter.ask("ring", lambda: [D.png(D.ring((255, 255, 255)))], 3)
-        self.painter.ask("glow", lambda: [D.Glow()], 4)
+        self.painter.ask("glow", lambda: [D.Glow(self.size < 1)], 4)
         if not self.painter.is_alive():
             self.painter.start()
 
@@ -175,10 +184,7 @@ class Stage:
             self.covers[i] = None
             self.angle[i] = 0.0
         self._ask_for_pictures()
-        for i, song in enumerate(self.decks.songs):
-            self.roles[i]["text"] = role if role and i == self.decks.live and song else self.decks.role(i)
-            self.titles[i]["text"] = song.title if song else ""
-            self.artists[i]["text"] = song.artist if song else ""
+        self._write(role)
         start = self.decks.live if not self.decks.leaving else 1 - self.decks.live
         if mixing is None:
             self.mix, self.goal = None, float(self.decks.live)
@@ -192,6 +198,24 @@ class Stage:
             if abs(guess - into) < 0.1 * SR:
                 into = guess + 0.15 * (into - guess)
         self.mix = mixing.beats, into, clock, len(mixing.audio)
+
+    def _write(self, role):
+        """The names under the decks."""
+        for i, song in enumerate(self.decks.songs):
+            self.roles[i]["text"] = role if role and i == self.decks.live and song else self.decks.role(i)
+            self.titles[i]["text"] = song.title if song else ""
+            self.artists[i]["text"] = song.artist if song else ""
+
+    def follow(self, other):
+        """Go on where another stage is, which is no longer looked at: the same songs on the same decks."""
+        for name in ("decks", "going", "paused", "through", "fader", "goal", "mix", "lit", "hue", "glow"):
+            setattr(self, name, getattr(other, name))
+        for name in ("angle", "speed", "reach", "covers"):
+            setattr(self, name, list(getattr(other, name)))
+        self.at, self.lamped, self.held = time.monotonic(), -1.0, None
+        self._ask_for_pictures()
+        self._tidy()
+        self._place_knob()
 
     def _name(self, i):
         """The name under which the pictures of a song's label are kept."""
@@ -212,8 +236,9 @@ class Stage:
                 art = self.covers[i]
                 if art is None:
                     art = D.plain_label(zlib.crc32(repr(song.key).encode()), D.TINTS[i])
-                self.painter.ask(name, lambda art=art: (
-                    D.png(D.label(art, k * 360 / D.FRAMES)) for k in range(D.FRAMES)))
+                for part, first in ((range(1), 1), (range(1, D.FRAMES), 5)):    # one soon, to have something to show
+                    self.painter.ask(name, lambda art=art, part=part: (
+                        D.png(self.cut(D.label(art, k * 360 / D.FRAMES))) for k in part), first)
         if fresh:
             self._tidy()
 
@@ -224,8 +249,8 @@ class Stage:
             if name not in keep:
                 del self.pictures[name]
 
-    def _collect(self, most=4):
-        for _ in range(most):
+    def _collect(self):
+        for _ in range(self.most):
             try:
                 name, data = self.painter.done.get_nowait()
             except queue.Empty:
@@ -275,7 +300,7 @@ class Stage:
             if self.shown.get(self.marks[i]) is not tape[k]:
                 self._put(self.marks[i], tape[k])
                 x, y = self.spots[k]
-                self.c.coords(self.marks[i], D.AT[i][0] + x, D.AT[i][1] + y)
+                self.c.coords(self.marks[i], self.middles[i][0] + x, self.middles[i][1] + y)
         else:
             self._put(self.marks[i], None)
 
@@ -294,9 +319,10 @@ class Stage:
         return abs(off) > 0.5
 
     def _draw_back(self, records, clock, dt):
-        on = self.glow and self.glower is not None and self.mix is not None and self.decks.mixing
-        self.lit = min(1.0, self.lit + dt / 2) if on else max(0.0, self.lit - dt / 1.5)
-        if not self.lit:
+        on = self.glow and self.mix is not None and self.decks.mixing
+        if self.glower is not None:         # until it is there, a glow taken over from another stage waits
+            self.lit = min(1.0, self.lit + dt / 2) if on else max(0.0, self.lit - dt / 1.5)
+        if not self.lit or self.glower is None:
             plain = self.pictures.get(("back", records))
             if plain:
                 self._put(self.back, plain[0])
@@ -396,3 +422,43 @@ class Stage:
 
     def close(self):
         self.painter.stop()
+
+
+class Mini(Stage):
+    """The decks of the mini player: the names of the songs, one line of text, and one button to play or pause.
+    A click on a record does nothing here. They are small, and it would be too easy to leave a song by mistake."""
+    place, cut, table = staticmethod(D.small), staticmethod(D.half), staticmethod(D.small_table)
+    size, most, bends = 0.5, 12, 28
+
+    def _furnish(self, c):
+        middle, high = D.MINI[0] / 2, self.middles[0][1]
+        self.titles = [Words(c, x, 149, ("Segoe UI Semibold", 10), TEXT, "n", 176) for x, _ in self.middles]
+        self.line = Words(c, middle, 172, ("Segoe UI Semibold", 11), TEXT, "n", D.MINI[0] - 16)
+        self.signs = {(going, over): self._photo(D.png(D.sign(going, over)))
+                      for going in (True, False) for over in (True, False)}
+        self.pauses, self.touched = False, False    # whether a press pauses, and whether the mouse is on it
+        self.button = c.create_image(middle, high, state="hidden")
+        self.press(None)
+        c.tag_bind(self.button, "<Enter>", lambda e: self._touch(True))
+        c.tag_bind(self.button, "<Leave>", lambda e: self._touch(False))
+        c.tag_bind(self.button, "<Button-1>", lambda e: self.on_play())
+        c.bind("<space>", lambda e: self.on_play())
+
+    def press(self, pauses):
+        """What the button is for: True to pause, False to play, None while there is nothing to do."""
+        self.pauses = bool(pauses)
+        self._put(self.button, self.signs[self.pauses, self.touched])
+        self.c.itemconfigure(self.button, state="hidden" if pauses is None else "normal")
+
+    def _touch(self, over):
+        self.touched = over
+        self.c.configure(cursor="hand2" if over else "")
+        self._put(self.button, self.signs[self.pauses, over])
+
+    def _write(self, role):
+        for i, song in enumerate(self.decks.songs):
+            self.titles[i]["text"] = song.title if song else ""
+            self.titles[i]["foreground"] = TEXT if i == self.decks.live or self.decks.mixing else DIM
+
+    def _place_knob(self):
+        """There is no crossfader."""

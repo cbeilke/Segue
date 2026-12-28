@@ -9,11 +9,22 @@ class Timeline:
         self.cap = int(seconds * SR)
         self.buf = np.zeros((self.cap, 2), np.float32)
         self.head = 0  # absolute index one past the newest sample
+        self.first = 0  # nothing before this was ever stored here
 
     @property
     def tail(self):
         """Oldest index that is still stored."""
-        return max(0, self.head - self.cap)
+        return max(self.first, self.head - self.cap)
+
+    def larger(self, seconds):
+        """The same audio with room for this many seconds, if that is more than now. It is a new object, because a
+        mix that is being worked out may be reading this one."""
+        if int(seconds * SR) <= self.cap:
+            return self
+        t = Timeline(seconds)
+        t.first = t.head = self.tail
+        t.append(self.get(self.tail, self.head))
+        return t
 
     def append(self, x):
         n = len(x)

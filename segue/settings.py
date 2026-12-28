@@ -5,6 +5,7 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("APPDATA", Path.home() / ".config")) / "Segue"
 DATA = Path(os.environ.get("LOCALAPPDATA", HOME.parent)) / "Segue"  # large files
+LEADS = 45, 250  # seconds that the head start may be set to
 
 
 @dataclass
@@ -26,7 +27,7 @@ class Settings:
         try:
             raw = json.loads((HOME / "settings.json").read_text("utf-8"))
             s = cls(**{f.name: raw[f.name] for f in fields(cls) if f.name in raw})
-            s.lead, s.max_blend = min(240, max(45, int(s.lead))), min(40, max(8, int(s.max_blend)))
+            s.lead, s.max_blend = min(LEADS[1], max(LEADS[0], int(s.lead))), min(40, max(8, int(s.max_blend)))
             s.off = [str(k) for k in s.off]
             return s
         except (OSError, ValueError, TypeError):

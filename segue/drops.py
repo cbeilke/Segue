@@ -203,7 +203,7 @@ def mix_drops(tl, listener, a_start, a_drop, a_end, b_start, b_drop, earliest, k
     k = np.arange(-pre, layer + 1)
     src = ta(k) - s0 + PAD
     dst = np.concatenate([out, n + tb(np.arange(1, layer + 1)) - b_drop])
-    detail = f"Drop to drop, {ga.bpm:.0f} to {gb.bpm:.0f} BPM"
+    detail = f"Drop to Drop, {ga.bpm:.0f} to {gb.bpm:.0f} BPM"
     sa = sb = None
     if listener.stem_model is not None and \
             (len(xa) + len(xb)) / SR / max(listener.stem_speed, 1e-3) * 1.3 + 5 < time_left(s0):
