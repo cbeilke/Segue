@@ -165,7 +165,7 @@ def test_a_change_is_not_planned_before_the_music_is_back(monkeypatch):
     p.run(32, B, "B")
     assert not p.heard().any()
     p.run(20, B, "B")
-    assert "Bass swap" in p.e.tracks[1].how and p.heard()[-15:].all()
+    assert "140 to 142 BPM" in p.e.tracks[1].how and p.heard()[-15:].all()
 
 
 def test_pause_during_the_wait(monkeypatch):

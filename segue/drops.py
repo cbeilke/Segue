@@ -114,6 +114,12 @@ def kicks(tl, drop, end, period):
     return best
 
 
+def rhythm(tl, listener, start, drop, end):
+    """kicks() of a drop of a song that plays from `start` to `end`. None while too little of it is stored."""
+    _, grid = _beats_near(tl, listener, max(start, tl.tail), drop, end)
+    return None if grid is None or grid.confidence < MIN_CONFIDENCE else kicks(tl, drop, end, grid.period)
+
+
 def _attack(low, at, period):
     """Second at which the first bass note of a drop starts, near a beat."""
     a, b = max(0, int(at - 0.3 * period * SR)), int(at + 0.4 * period * SR)

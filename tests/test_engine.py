@@ -539,10 +539,10 @@ def test_loops_of_the_old_song_are_short(bpm, layout):
     assert lay.bed and lay.bed * d.m * d.p.ga.period <= 8.3, s.detail
 
 
-@pytest.mark.parametrize("bpm,times", [(72, 2), (170, 3)])
-def test_the_last_bars_are_not_repeated_for_long(bpm, times):
+@pytest.mark.parametrize("bpm,times,short", [(72, 2, False), (170, 2, False), (72, 2, True), (170, 3, True)])
+def test_the_last_bars_are_not_repeated_for_long(bpm, times, short):
     _, s = transition(song(bpm, 40), song(bpm * 1.55, 60, seed=5), budget=0, floor_gap=25 * SR,
-                      max_blend=40, effects=("echo",))
+                      max_blend=40, effects=("echo",), short=short)
     assert f"last 2 bars played {times}x" in s.detail, s.detail
 
 

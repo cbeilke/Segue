@@ -29,7 +29,8 @@ def test_the_next_best_style_takes_the_place_of_the_last_one(bpm, listener):
     a, b = song(120, 40), song(bpm, 40, seed=5)
     kw = dict(budget=8, max_blend=40, listener=listener)
     first = transition(a, b, **kw)[1]
-    order = [s.split()[0] for s in first.note.split("; ")[-2 if bpm == 122 else -1].split(", ")]
+    scores = next(part for part in first.note.split("; ") if part.startswith(first.kind + " "))
+    order = [s.split()[0] for s in scores.split(", ")]
     assert first.kind == order[0] and "in a row" not in first.note
     second = transition(a, b, near={first.kind: 1}, **kw)[1]
     assert second.kind == order[1]

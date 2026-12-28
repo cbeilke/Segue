@@ -16,10 +16,10 @@ import numpy as np
 
 from . import SR
 from .analysis import find_boundary
-from .drops import EARLIEST, listen_for_drops, mix_drops, strength, weaker
+from .drops import EARLIEST, listen_for_drops, mix_drops, rhythm, strength, weaker
 from .mixer import B_WINDOW, EFFECTS, Splice, make_transition
 from .timeline import Timeline
-from .whole import HEARD, KEEP_FREE, KEEP_GIVE, Record, Song, memory_left, memory_to_give, route, study, why
+from .whole import EDM_KICKS, HEARD, KEEP_FREE, KEEP_GIVE, Record, Song, memory_left, memory_to_give, route, study, why
 
 log = logging.getLogger("segue")
 SILENCE = 2e-4
@@ -35,6 +35,7 @@ DROP_SOON = 45  # the same when the next song has begun by itself
 DROP_HEARD = 13  # how much of a drop is heard before the player moves on, if there is time
 DROP_LATE = 18  # when the drop is this near and the next song has none yet, it is too late: what
                 # is left of the head start after the mix would be too little for the next change
+DROP_TOLD = 14  # seconds of a drop that are enough to tell its rhythm, however slow it is
 CUT = 30      # seconds of head start above which moving on cuts the old song short. Below, its end is
               # near anyway, and is needed to win head start back
 LENGTHS = 8, 40  # seconds that a mix may last at most, from one end of the slider to the other
@@ -91,6 +92,9 @@ class Hunt:
     asked: bool = False      # the player was asked for the next song
     auto: bool = False       # EDM mode started it: one drop of the song has to be heard first
     drops: list = field(default_factory=list)  # those found in the song so far
+    left: list = field(default_factory=list)   # those that could be used when one was picked
+    kicks: dict = field(default_factory=dict)  # the rhythm of drops of both songs, by sample: see drops.kicks
+    unlike: bool = False     # the next song has a drop, but with another rhythm
     seen: int = 0            # end of the capture when it was last searched
     pause: int = 2 * SR      # new audio to wait for before the next search
     text: str = "Looking for a drop in this song"
@@ -805,7 +809,7 @@ class Engine:
                     ready[-1] - p > away + DROP_HEARD * SR:
                 pass  # there is time to hear more of it before the player moves on
             elif ready:
-                h.drop, h.seen = ready[-1], 0
+                h.drop, h.left, h.seen = ready[-1], left, 0
                 h.text = "Drop found. Waiting for the drop of the next song"
                 if t is None:
                     h.asked = True
@@ -819,10 +823,11 @@ class Engine:
             old = max((s for s in old if s), default=None, key=sum)
             found = [d for d in found if d[0] > EARLIEST * beat and
                      not weaker(strength(self.tl, lo + int(d[0] * SR), head), old)]
-            if found:
-                began = time.monotonic()
-                s = mix_drops(self.tl, self.listener, h.song.start, h.drop, end, t.start,
-                              lo + int(found[0][0] * SR), p + 4 * SR, "key" in self.effects,
+            pair = found and self._pair_up(h, t, end, [lo + int(d[0] * SR) for d in found], head)
+            if pair:
+                began, (old, new) = time.monotonic(), pair
+                s = mix_drops(self.tl, self.listener, h.song.start, old, end, t.start, new,
+                              self._position() + 4 * SR, "key" in self.effects,
                               lambda s0: (s0 - self._position()) / SR - 1)
                 if isinstance(s, str):
                     return self._give_up(s)
@@ -833,13 +838,50 @@ class Engine:
                     self.pending.sort(key=lambda s: s.src_out)
                     t.state, t.how, t.kind, t.dropped, self.hunt = "done", s.detail, s.kind, True, None
                     h.song.tried = True
-                log.info("%s -> %s: %s (lead %.1f s, took %.1f s)", h.song.title, t.title, t.how,
-                         self.lead / SR, time.monotonic() - began)
+                took = time.monotonic() - began
+                two = [self._kicks(h, *d) for d in ((h.song.start, old, end), (t.start, new, head))]
+                log.info("%s -> %s: %s (lead %.1f s, kicks %s, took %.1f s)", h.song.title, t.title, t.how,
+                         self.lead / SR, " and ".join("?" if k is None else f"{k:.2f}" for k in two), took)
                 return
-        if h.drop is not None and h.drop - self._position() < DROP_LATE * SR:
-            self._give_up("no drop in time in the next song" if t else "the next song did not start")
+        if h.drop is not None and h.drop - self._position() < (LOW if h.unlike else DROP_LATE) * SR:
+            self._give_up("their drops have different rhythms" if h.unlike else
+                          "no drop in time in the next song" if t else "the next song did not start",
+                          ", ".join(f"{k:.2f}" for _, k in sorted(h.kicks.items())) if h.unlike else "")
 
-    def _give_up(self, why):
+    def _pair_up(self, h, t, end, new, head):
+        """(drop of the old song, drop of the new one) to mix. In EDM mode their rhythms have to go together. If those
+        of the first two do not, another drop of either song will do, where that leaves LOW seconds of head start.
+        None if there is no such pair, or not yet. On the button any two will do."""
+        if not h.auto:
+            return h.drop, new[0]
+        ahead = lambda d: (d - self._position()) / SR
+        olds = [h.drop] + [d for d in reversed(h.left) if d < h.drop and ahead(d) > LOW]
+        for i, b in enumerate(new):
+            if i and (ahead(h.drop) < LOW or t.end and t.end - b < HEARD * SR):
+                break
+            kb = self._kicks(h, t.start, b, head)
+            # The next look comes `pause` later, which is long on a slow PC, and takes a fifth of that
+            wait = min(h.pause, b + DROP_TOLD * SR - head)
+            if kb is None and wait > 0 and ahead(h.drop) - (wait + h.pause / 5) / SR > DROP_LATE + 2:
+                h.seen = head + wait - h.pause
+                return None  # there is time to hear more of it
+            for a in olds:
+                ka = self._kicks(h, h.song.start, a, end)
+                if ka is None or kb is None or abs(ka - kb) <= EDM_KICKS:
+                    return a, b
+        h.unlike, h.text = True, "These two drops do not match. Waiting for another one"
+        return None
+
+    def _kicks(self, h, start, drop, end):
+        """rhythm() of a drop, which is worked out once."""
+        k = next((k for d, k in h.kicks.items() if abs(d - drop) < SR // 2), None)
+        if k is None:
+            k = rhythm(self.tl, self.listener, start, drop, end)
+            if k is not None:
+                h.kicks[drop] = k
+        return k
+
+    def _give_up(self, why, kicks=""):
         """Back to an ordinary change."""
         with self.lock:
             h, self.hunt = self.hunt, None
@@ -852,7 +894,7 @@ class Engine:
         if not why:
             return
         self._say(why)
-        log.info("no drop to drop from %s: %s", h.song.title, why)
+        log.info("no drop to drop from %s: %s%s", h.song.title, why, kicks and f" (kicks {kicks})")
 
     def _say(self, why):
         self.last_note, self.noted = f"No drop to drop this time: {why}.", time.monotonic()
@@ -958,10 +1000,12 @@ class Engine:
         gain = 0 if leaving else min(6 * SR, max(0, min(self.target, reserve + 8 * SR) - lead) // 2)
         # A long silence between the songs, such as while another playlist loads, is worth its length
         last = min(8 + max(0, gap / SR - 2), max(2.5, lead / SR - 20)) if lead > 15 * SR else 0
+        # and so is the style that suits two songs best, as long as enough is left for the next ones
+        worth = min(last * SR, lead - low - 8 * SR)
         full = min(self.target - 6 * SR, self.target if self.edm else low + 8 * SR)
         s = make_transition(
             self.tl, self.listener, t.prev_end, t.start, earliest, budget, gain=int(gain),
-            spare=int(spare), last=int(last * SR),
+            spare=int(spare), worth=int(max(0, worth)), last=int(last * SR),
             floor_gap=int(max(0, full - lead)), short=lead < low + 8 * SR,
             max_blend=self._length(t),
             time_left=lambda s0: (s0 - self._position()) / SR - 1,

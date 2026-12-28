@@ -2,7 +2,7 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.02 (alpha 30)**, built on
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.03 (alpha 31)**, built on
 2026-12-27. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
@@ -68,7 +68,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 902 tests; all pass on Windows
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 982 tests; all pass on Windows
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -101,7 +101,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a1.02 dist/Segue-a1.02-Setup.exe dist/Segue-a1.02-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.02 (alpha 30)"
+    gh release create a1.03 dist/Segue-a1.03-Setup.exe dist/Segue-a1.03-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.03 (alpha 31)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -317,7 +317,35 @@ Ideas that explain most of the code:
 - **Drops with different rhythms in EDM mode** (`EDM_KICKS`, since a1.02): the limit on `kicks` used to hold without EDM mode only.
   In the 210-song mix, 11 of 51 drop to drop mixes had kicks more than 0.5 apart, which is the kind that the listener had
   said "didnt work super well together" (see a0.27). Nobody heard those 11. *Listen first* now takes another drop or an ordinary mix.
-  Live, where the next song's first drop is the only choice, nothing is refused for it yet.
+- **The same live** (`drops.rhythm`, `Engine._pair_up`, `DROP_TOLD`, since a1.03): the kicks of both drops must be within 0.5
+  there too. If they are not, another drop of the old song that can still be reached is taken, or a later one of the new song
+  while the head start allows the wait, or else an ordinary mix. `kicks` needs 20 beats: with 12, one good pair
+  in nine would be refused (measured on 101 real drops), so the search waits up to 14 s of the new drop for them, but
+  never past the last moment for the mix: on a slow PC the pause between two searches is long, and at first it was missed. On
+  the *Drop to drop* button any two drops will do. The log gives the kicks of each mix and each refusal. Tested on synthetic
+  songs only.
+- **A song is heard to its end** (`Pair.ends`, `LEFT_OUT`, `Pair.worth`, since a1.03): of a loop build after a song with a soft
+  ending the listener said "not even a mix, sounds like it missed the end". Without a shared beat, a song used to
+  end where it falls 7 dB below itself, and its last two bars before that were played up to three times. Of 115 real
+  songs, more than half do that over 4 s before they end, a quarter over 10 s. Now at most `LEFT_OUT` seconds are
+  cut off, unless the head start is `short` or the listener wants to move on. Any end that can be played as it is comes
+  before a repeat, three times in a row is only for a `short` head start, and `worth` lets the best style cost up to 8 s
+  instead of falling back to one that suits less. On 29 real pairs: endings cut by more than 4 s from 3 of 16 to none, repeats
+  from 4 to none, 4.3 s of head start per change instead of 4.0. Overlaps on a shared beat still
+  begin where the old song goes soft. Measured, not heard yet.
+- **Thin endings are not repeated** (`Pair.bare`, `THIN`, `repeats` in `_hit`, since a1.03): two bars with little more than a
+  bassline were played three times, and "left the last mix sounding empty". Where the last bars are 6 dB thinner by ear than the
+  song, they are played once. That is rare: 4% of 114 real songs end more than 8 dB thinner.
+- **Loud new songs climb in** (`Desk.climb`, `BURSTS`, `CLIMB`, since a1.03): "a loud vocal synth that needed to be faded in
+  rather than played all at once". What Telephone has done since a0.25 now goes for every style on a shared beat, for voice and
+  melody each: from up to 15 dB below over up to 8 bars, but only when that part is about as loud as the old song where
+  it enters. On 11 real pairs that was so for a voice in 5, by 8 to 15 dB, and for a melody in one; style and layout stayed
+  the same in all 11. The log says "new voice climbs 11 dB". Not heard yet: if first lines get lost, raise `BURSTS`.
+- **Choppy songs** (`analysis.choppiness`, trait `choppy`, since a1.03): the listener liked a beat chop "a lot for a stuttery song".
+  Counted are sudden stops of melody and voice away from the beat, and short pieces heard three times in a row. Stops on the
+  beat are the pumping of house and do not count. Of 135 stretches of 70 real songs, 8% are above 0.6, such as glitch hop. With
+  those measured values spread over the 196 pairs, beat chops win 44% of the pairs above 0.5 instead of 7%, and
+  8% of all others as before. The log says "old song choppy 0.62".
 - **The choice of style is a set of hand-written scores** (`SUITS`), fed by what the models hear
   (`Desk.traits`: 0 to 1 each). It depends on the two songs, apart from the rule above. The listener wants variety,
   as from a real DJ. Up to a0.18 part swaps had a fixed score of 1.0 and

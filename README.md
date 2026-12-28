@@ -1,4 +1,4 @@
-# Segue a1.02 (alpha 30)
+# Segue a1.03 (alpha 31)
 
 ## The two-minute pitch
 
@@ -42,7 +42,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a1.02-Setup.exe** from
+1. Download **Segue-a1.03-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -63,7 +63,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for updates*. If there is a newer version,
   *Update now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.02-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.03-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -101,7 +101,9 @@ Segue follows whichever app plays into the cable, so there is nothing to choose:
 - **EDM mode** is a switch to turn on while you listen to dance music. Segue then mixes drop to drop by
   itself, whenever both songs have a drop and there is enough head start. You hear at least one full
   drop of each song first. Songs without a drop are mixed the ordinary way, and so is every song that has just come
-  in on its drop, because no kind of mix comes twice in a row. A switch in Settings allows it.
+  in on its drop, because no kind of mix comes twice in a row. A switch in Settings allows it. The two drops also have
+  to go together: one with a kick on every beat is not mixed with one in half time. Segue then takes another drop of either
+  song, or mixes them the ordinary way.
 - **Listen first** records your playlist in silence, for up to eleven and a half hours, and then plays a mix of it.
   Because Segue knows every song by then, no drop comes too late, and it picks the drops that go together
   best. The mix starts when the playlist ends or when you press *Play the mix*. If nobody has used the PC for ten
@@ -194,6 +196,12 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a1.03**: songs are heard to their end. Where two songs share no beat, eight seconds and more of a soft ending could be
+  left out, and its last bars played three times. Now no more than about four seconds are left out, a bare ending is
+  not repeated, and the style that suits the songs best may cost a few seconds more. A new song that starts with a loud voice or
+  melody climbs in over several bars instead of being there at once, in all mixes on a shared beat. EDM mode no longer
+  mixes a drop with a kick on every beat with one in half time while you listen. And *Beat chop* is picked more
+  often when the old song is choppy itself.
 - **a1.02**: *Play now* starts the music before the head start is full. Before, *Play* did nothing until then.
   A *Listen first* mix that is done while nobody is at the PC waits for *Play*, and no longer starts out loud in an
   empty home. While recording, the window shows how much more there is room for. A recording also ends in time when

@@ -130,9 +130,10 @@ def attacks(x, near, reach=0.06):
     return np.array(out)
 
 
-def edm(bpm, intro=16, build=8, drop=16, root=45, seed=0, chan=None, times=1):
+def edm(bpm, intro=16, build=8, drop=16, root=45, seed=0, chan=None, times=1, half=()):
     """A dance track: an intro without bass, a build-up with a snare roll and a beat of silence, and a
-    drop, `times` over. Returns (audio, samples at which the drops start)."""
+    drop, `times` over. The drops numbered in `half` are in half time, as in dubstep, and the others have a
+    kick on every beat. Returns (audio, samples at which the drops start)."""
     rng = np.random.default_rng(seed)
     beat, m = 60 / bpm, 4
     n = int((times * (intro + build + drop) * m * beat + 0.5) * SR)
@@ -167,7 +168,14 @@ def edm(bpm, intro=16, build=8, drop=16, root=45, seed=0, chan=None, times=1):
                 rolls = 1 if k < intro + build // 2 else 2 if k < intro + build - 2 else 4
                 for r in range(rolls):
                     add(at + (b + r / rolls) * beat, noise(35), 0.10 + 0.10 * (k - intro) / build)
-            if dropped:
+            if dropped and bar // (intro + build + drop) in half:
+                if b == 0:
+                    e = np.arange(int(m * beat * SR)) / SR
+                    add(at, np.sin(2 * np.pi * 55 * e), 0.3)
+                    add(at, kick, 0.55)
+                    add(at + 2.5 * beat, kick, 0.55)
+                    add(at + 2 * beat, noise(30), 0.4)
+            elif dropped:
                 add(at + b * beat, kick, 0.55)
                 e = np.arange(int(beat * 0.5 * SR)) / SR
                 add(at + (b + 0.5) * beat, np.sin(2 * np.pi * 55 * e), 0.35)

@@ -29,7 +29,7 @@ def bars(d, x, lo, hi, per=1):
 
 def suits(**traits):
     t = dict(dict(fit=0.5, clash=0, far=0.3, grow=0.4, hit=1, soft=0.3, alike=0.3, lift=0.3, busy=0.5,
-                  tune=0.5, sings=0.6, entry=0), **traits)
+                  tune=0.5, sings=0.6, entry=0, choppy=0), **traits)
     scores = {k: at + sum(w * t[name] for name, w in adds.items()) for k, (at, adds) in mixer.SUITS.items()}
     return max(scores, key=scores.get)
 
@@ -39,6 +39,7 @@ def suits(**traits):
     ("filter", dict(fit=1, lift=0, sings=0)),                         # the chords go together
     ("swap", dict(alike=1, busy=1, far=0)),                           # two beats of the same kind
     ("chop", dict(alike=0, busy=1, sings=0, soft=0, tune=0)),         # two different ones
+    ("chop", dict(choppy=1, busy=0.6)),                               # an old song that is choppy itself
     ("echo", dict(soft=1, fit=0, lift=0, busy=0.2, far=0)),           # the new song is much quieter
     ("echo", dict(clash=1, fit=0, soft=0.6, far=0)),                  # the chords do not go together
     ("build", dict(grow=1, lift=0.8, tune=0, sings=0)),               # it gets bigger
