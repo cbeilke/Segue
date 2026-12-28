@@ -768,6 +768,44 @@ def test_length_of_the_mixes_can_be_left_to_the_songs(window, monkeypatch):
         assert window.engine.max_blend == 30                        # the slider is remembered
 
 
+def test_every_effect_is_explained_while_the_mouse_is_on_it(window, monkeypatch):
+    monkeypatch.setattr(ui.devices, "list_devices", lambda: ({"CABLE Output": 1}, {"Speakers": 2}))
+    monkeypatch.setattr(ui.devices, "default_output", lambda: "Speakers")
+    monkeypatch.setattr(ui.Tip, "WAIT", 1)
+    assert set(ui.SOUNDS) == set(ui.EFFECTS)
+
+    def parts(w):
+        return [w] + [x for c in w.winfo_children() for x in parts(c)]
+
+    def wait():
+        end = time.time() + 0.1
+        while time.time() < end:
+            window.root.update()
+    monkeypatch.setattr(window, "engine", None)                     # nothing plays here
+    monkeypatch.setattr(window, "io", None)
+    w = window.settings()
+    w.attributes("-alpha", 0.0)
+    w.transient("")                                                 # the main window is hidden in tests
+    w.deiconify()
+    window.root.update()
+    boxes = {str(x["text"]): x for x in parts(w) if x.winfo_class() == "TCheckbutton"}
+    for k in ("chop", "breakdown", "ride"):                         # left, right, and the last row
+        box = boxes[ui.EFFECTS[k]]
+        box.event_generate("<Enter>")
+        wait()
+        tip = box.tip.window
+        assert tip.winfo_children()[0]["text"] == ui.SOUNDS[k]
+        assert tip.winfo_rooty() >= box.winfo_rooty() + box.winfo_height()   # the name can still be read and clicked
+        assert w.winfo_rootx() <= tip.winfo_rootx() and \
+            tip.winfo_rootx() + tip.winfo_width() <= w.winfo_rootx() + w.winfo_width()
+        box.event_generate("<Leave>")
+        assert box.tip.window is None and not tip.winfo_exists()
+    boxes["Riser"].event_generate("<Enter>")                        # closed before the text comes up
+    w.destroy()
+    wait()
+    assert boxes["Riser"].tip.window is None
+
+
 def test_repeats_can_be_allowed_in_settings(window, monkeypatch):
     monkeypatch.setattr(ui.devices, "list_devices", lambda: ({"CABLE Output": 1}, {"Speakers": 2}))
     monkeypatch.setattr(ui.devices, "default_output", lambda: "Speakers")

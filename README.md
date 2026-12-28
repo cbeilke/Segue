@@ -1,4 +1,4 @@
-# Segue a1.05 (alpha 33)
+# Segue a1.06 (alpha 34)
 
 ## The two-minute pitch
 
@@ -42,7 +42,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a1.05-Setup.exe** from
+1. Download **Segue-a1.06-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -63,7 +63,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for Updates*. If there is a newer version,
   *Update Now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.05-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.06-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -88,7 +88,8 @@ leads back. A click on its records does nothing, so that no song is left by mist
 ![The mini player: two small decks, a pause button between them, the time that is left, and the kind of mix](docs/mini.png)
 
 Segue follows whichever app plays into the cable, so there is nothing to choose:
-- **Apple Music, Spotify and the YouTube Music desktop app** each have their own output device.
+- **Apple Music, Spotify and the YouTube Music desktop app** each have their own output device. Spotify should work,
+  but has not been tried yet.
 - **A browser**, or a web app installed from one, has one output device for everything in it. All of its
   sound then goes through Segue, also videos and advertisements.
 - **Apps that do not tell Windows what they play** are followed by ear: a silence of a second counts as
@@ -202,13 +203,17 @@ those that are about to start. A longer head start fills up when you press *Paus
   into each other and stay about equally bright, so nothing flashes. Switch it off if you want a plain window.
 - **Mix Variety**: no kind of mix comes twice in a row. If you switch it off, only the two songs count,
   whatever was played before.
-- **Effects**: untick any that you do not like.
+- **Effects**: untick any that you do not like. Rest the mouse on one to read what it does.
 - **Updates**: Segue contacts GitHub only when you press *Check for Updates*.
 
 Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a1.06**: *Beat Chop* needs a real beat in both songs, about equally strong. Before, it could cut back and forth between a
+  big bass and next to nothing, when the old song's beat was already over. *Bass Swap* and *Breakdown* need an old beat
+  too, and *Loop Build*, *Riser*, *Backspin*, *Gate*, *Half-Time*, *Telephone* and *Scratch* now give way to other
+  styles when there is none. In Settings, each effect says what it does when the mouse rests on it.
 - **a1.05**: *Dynamic Length* takes the place of *Random*. A mix used to be as long as the slider and the head start
   allowed, or as long as chance would have it. Now Segue can listen for the place where the new song takes over, and
   let the old one go there. If *Random* was on, *Dynamic* is on now, with the slider at Long. And the mini player shows the kind

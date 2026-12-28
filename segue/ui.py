@@ -25,6 +25,66 @@ SWITCHES = (("stems", "Stem Separation", "Splits songs into parts. Needs a resta
             ("keep", "Auto Resume", "Presses Play if the music stops by itself"),
             ("glow", "Beat Glow", "A new color on every beat of a mix"),
             ("vary", "Mix Variety", "Never the same mix twice in a row"))
+# What each effect sounds like, shown while the mouse is over its name in the settings. docs/guide.html says the same
+SOUNDS = {
+    "parts": "The new song takes over the drums, then the bass, then melody and voice.",
+    "filter": "The old song thins out into reverb while the new one opens up.",
+    "swap": "Both beats run side by side, then the bass changes hands all at once.",
+    "chop": "The beat is cut back and forth between the songs, faster and faster.",
+    "echo": "The old song stops on the beat and rings out in echoes over the new one.",
+    "build": "The old song loops, shorter and higher each time, then the new one drops.",
+    "riser": "A filter and rising noise pull everything up, then the new beat drops.",
+    "spin": "The old record is spun back, and the new beat lands on the bar line.",
+    "wash": "The old song dissolves into reverb and the new one rises out of it.",
+    "brake": "The old song slows down like a record being switched off.",
+    "dive": "The old song sinks under a closing filter while the new one comes in above.",
+    "jet": "A jet-like sweep runs through the old song while it leaves.",
+    "gate": "The old song is chopped into ever shorter bursts, then the new beat lands.",
+    "half": "The old song drops to half speed for its last bars, then the new beat hits.",
+    "breakdown": "The old beat drops out for a bar or two, then the new one crashes in.",
+    "phone": "The old song shrinks to a small radio's sound until the new beat opens up.",
+    "scratch": "The new song's first beat is scratched in by hand, then let go.",
+    "reverse": "The new song's first beat, played backwards, rises into the change.",
+    "wind": "The old song speeds up towards a faster one.",
+    "freeze": "The old song's last chord is held still while the new song begins under it.",
+    "key": "Moves the old song by one or two semitones when that makes the chords fit.",
+    "ride": "Lets songs with different tempos share a beat: one glides into the other."}
+
+
+class Tip:
+    """A line of text beside the mouse while it rests on a widget."""
+    WAIT = 350  # milliseconds, so that nothing flickers while the mouse only passes
+
+    def __init__(self, widget, text):
+        self.widget, self.text, self.window, self.due = widget, text, None, None
+        widget.bind("<Enter>", self._enter, add="+")
+        for event in ("<Leave>", "<Destroy>"):
+            widget.bind(event, self.hide, add="+")
+
+    def _enter(self, _=None):
+        self.hide()
+        self.due = self.widget.after(self.WAIT, self.show)
+
+    def show(self):
+        self.hide()
+        self.window = w = tk.Toplevel(self.widget, bg=DIM)
+        w.withdraw()
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        tk.Label(w, text=self.text, bg=PANEL, fg=TEXT, font=("Segoe UI", 9), padx=8, pady=4).pack(padx=1, pady=1)
+        w.update_idletasks()
+        at, below = self.widget, self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        top = at.winfo_toplevel()                 # it stays within the window that it belongs to
+        most = top.winfo_rootx() + top.winfo_width() - w.winfo_reqwidth() - 8
+        w.geometry(f"+{max(top.winfo_rootx() + 8, min(at.winfo_rootx(), most))}+{below}")
+        w.deiconify()
+
+    def hide(self, _=None):
+        if self.due:
+            self.widget.after_cancel(self.due)  # also when the settings are closed
+        if self.window:
+            self.window.destroy()
+        self.due = self.window = None
 
 
 def countdown(s):
@@ -596,8 +656,9 @@ class App:
         grid.pack(fill="x")
         effects = {k: tk.BooleanVar(value=k not in self.cfg.off) for k in EFFECTS}
         for i, (k, name) in enumerate(EFFECTS.items()):
-            ttk.Checkbutton(grid, text=name, variable=effects[k]).grid(
-                row=i // 5, column=i % 5, sticky="w", padx=(0, 12), pady=1)  # five across: it has to fit a laptop
+            tick = ttk.Checkbutton(grid, text=name, variable=effects[k])
+            tick.grid(row=i // 5, column=i % 5, sticky="w", padx=(0, 12), pady=1)  # five across: it has to fit a laptop
+            tick.tip = Tip(tick, SOUNDS[k])
 
         def save():
             settle()                        # a click on Save leaves the cursor in the field

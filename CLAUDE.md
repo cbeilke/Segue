@@ -2,7 +2,7 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.05 (alpha 33)**, built on
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.06 (alpha 34)**, built on
 2026-12-28. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
@@ -68,7 +68,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 1075 tests, about 11 minutes with 10 workers in 40 parts
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 1108 tests, about 12 minutes with 10 workers in 40 parts
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -101,7 +101,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a1.05 dist/Segue-a1.05-Setup.exe dist/Segue-a1.05-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.05 (alpha 33)"
+    gh release create a1.06 dist/Segue-a1.06-Setup.exe dist/Segue-a1.06-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.06 (alpha 34)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -257,8 +257,8 @@ Ideas that explain most of the code:
   project's notes, not from that laptop. `tests/test_edge_app.py` replays it: with the Edge name all three tests fail on a1.03.
 - **Behind the end of the capture** (`Engine._cut_silence`, since a1.04): the same laptop showed "-3 s ahead of you". When the
   music stops, the silence at the end of the capture is cut off, and that also took the place where the mix into that
-  "Song 1" was to go on. In the replay a1.03 ends at -2.7 s (`tests/test_behind.py`). Neither change has been tried with the
-  real Edge app yet.
+  "Song 1" was to go on. In the replay a1.03 ends at -2.7 s (`tests/test_behind.py`). The listener has since used the
+  real Edge app with it, on that laptop, and it does well.
 - **The mini player** (`stage.Mini`, `App.switch`, since a1.04, asked for by the listener): the same decks at half the size, in the
   same main window with another canvas, so there is one entry in the taskbar and `show_other_window` finds it. Its pictures are
   those of the window, made half as large on the painter's thread (`decks.half`). Only the stage that is seen gets
@@ -325,6 +325,13 @@ Ideas that explain most of the code:
   reach; `_faster` counts double time as the same pulse) and `_freeze` (A's last chord held by a phase
   vocoder, without the drums; it declines an ending that has faded away). `tests/test_ten.py` says what each
   must do. Settings lists them five across, or the window is too tall for a small laptop.
+- **No old beat, no beat chop** (`Desk.old_beat`, `beats_match`, `BEAT_ONLY`, since a1.06): of a chop from "Invincible" to "Tie-Dye
+  Sky" the listener said "it was just going super loud bass to silence back and forth": the old song had no beat at its end. The
+  rule was one bar with drums less than 24 dB below the mix, and cost half a point. Now three of the last four bars before the new beat
+  need drums within `BEAT` dB of the old song's fullest bar, or chop, swap and breakdown are out and the other `OLD_BEAT` styles lose half
+  a point. The same goes when the melody is looped, because `_bed` then found no steady beat, as in that mix. A chop also needs both beats within `MATCH` dB in the bars that it cuts. On 32 real pairs old beats were at most 13 dB down
+  (one at 19 without a loop) and endings without one 35 or more. That mix itself was not replayed. The log says
+  "no beat left in the old song".
 - **Chords that clash** (`Desk.clash`): B's chords wait until A's are gone. With much head start A used to
   play as recorded for the whole overlap, so the styles in `WAITING` kept B silent until bar 18 of 24 and
   its first 31 s were lost; the listener called one of those "a bad mix". Since a0.23 A plays to its end, B

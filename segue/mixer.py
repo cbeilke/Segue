@@ -66,6 +66,10 @@ CLIMB = 8          # bars that this takes at most
 BURSTS = {"vocals": (-11, -4), "other": (-7, -2)}
 WAITING = ("echo", "build", "riser", "spin", "gate", "half", "breakdown", "phone", "scratch")
 OLD_BEAT = ("swap", "chop", "build", "riser", "spin", "gate", "half", "breakdown", "phone", "scratch")
+BEAT_ONLY = ("swap", "chop", "breakdown")  # there is nothing to them when the old song has no beat left
+BEAT = 24          # decibels below the old song's fullest bar from which on its drums are no beat any more
+LEVEL_BY = 6       # decibels by which a beat chop brings the two beats closer together
+MATCH = 9          # and by which they may differ before that, or it cuts between a beat and next to nothing
 # The same for the two that cover a change between songs without a shared beat. Neither is the favorite:
 # melodies and voices dissolve well, and a beat that is stopped dead makes room for any other.
 LEVEL = {
@@ -1205,6 +1209,36 @@ class Desk:
                 return bar
         return None
 
+    def old_beat(self):
+        """Whether A still has a beat in the last bars before B's hits, by its own drums or by their loop."""
+        if not self.ai:
+            return self.plays(self.a, "other", self.n - 2) is not None
+        if self.bed and "other" in self.lay.parts:  # _bed has found no steady beat, so the melody is looped
+            return False
+        lv, hit = self.loud[id(self.a)], self.moment() or self.n
+        there = lv["drums"][max(0, hit - 4):hit] > max(-50, lv["mix"].max() - BEAT)
+        return bool(there.mean() >= 0.75)
+
+    def turns(self):
+        """(first bar, bars) in which a beat chop cuts back and forth."""
+        n = self.n
+        span = min(n, 8 if n >= 16 and self.at(8) < 17 * SR else 4 if n >= 8 or not self.bed else 2)
+        return min(self.moment() or n, n - span), span
+
+    def beats_match(self):
+        """Whether both beats are there, and about equally strong, in the bars that a beat chop would cut. If not,
+        it goes back and forth between a loud beat and next to nothing."""
+        first, span = self.turns()
+        power = lambda song: sum(10 ** (self.loud[id(song)][k][first:first + span] / 10)
+                                 for k in ("drums", "bass") if k in self.loud[id(song)])
+        a, b = power(self.a) + 1e-9, power(self.b) + 1e-9
+        apart = np.abs(10 * np.log10(a / b))
+        if abs(10 * np.log10(a.mean() / b.mean())) > MATCH or (apart > MATCH + LEVEL_BY).mean() > 0.25:
+            return False
+        # a bass alone is no beat
+        return not self.ai or all((self.loud[id(x)]["drums"][first:first + span] >
+                                   self.loud[id(x)]["mix"].max() - BEAT).mean() >= 0.75 for x in (self.a, self.b))
+
     def hand_over(self, name, bar, width):
         """Faders for one part: A's goes down as B's comes up, `width` bars long, on the first bar
         from `bar` on at which B has that part. Until then A's keeps playing."""
@@ -1371,11 +1405,16 @@ def _lay_over(p, gb, ratio, least):
         # Only the old beat is left, under a new song that is heard already. Spun back, it is no record
         # that stops but a noise on top of that song.
         scores.pop("spin", None)
+    beat = d.old_beat()
     for k in OLD_BEAT:
         if n < 4:  # too short for them
             scores.pop(k, None)
-        elif k in scores and d.plays(d.a, "drums" if d.ai else "other", n - 2) is None:
+        elif k in scores and not beat:
             scores[k] -= 0.5  # they are made of the old beat
+            if d.ai and k in BEAT_ONLY:
+                scores.pop(k)
+    if "chop" in scores and not d.beats_match():
+        scores.pop("chop")
     order = p.pick(scores)
     kind = order[0] if order else "blend"
     y = {"parts": _parts, "filter": _filter, "echo": _echo, "build": _build, "swap": _swap, "chop": _chop,
@@ -1397,6 +1436,7 @@ def _lay_over(p, gb, ratio, least):
                             [f"chords fit {d.fit:.2f}"] * d.ai +
                             [f"length by the songs, the new one takes over at bar {lay.goal}" if lay.goal else
                              "length by the songs"] * p.dynamic +
+                            ["no beat left in the old song"] * (not beat) +
                             [f"old song choppy {traits['choppy']:.2f}"] * (traits["choppy"] > 0) +
                             [f"new {DESK[k]} climbs {v} dB" for k, v in d.climbs.items() if v]), d.ticks())
 
@@ -1541,9 +1581,7 @@ def _chop(d):
     """The beat is cut back and forth between the two songs, in shorter and shorter turns, until the
     new one keeps it."""
     n, a, b, m = d.n, d.a, d.b, d.m
-    span = 8 if n >= 16 and d.at(8) < 17 * SR else 4 if n >= 8 or not d.bed else 2
-    span = min(span, n)
-    first = min(d.moment() or n, n - span)
+    first, span = d.turns()
     d.until = first + span
     turns = [span * m // 4] * 2 + [span * m // 8] * 2
     while sum(turns) < span * m:
@@ -1562,7 +1600,7 @@ def _chop(d):
     lo, hi = int(max(0, edges[0])), int(edges[-1])
     level = lambda x: 10 * np.log10((x[lo:hi] ** 2).mean() + 1e-12)
     # both beats equally loud, or the cuts sound like a fault
-    up = float(np.clip(level(beat_b) - level(beat_a), -6, 6))
+    up = float(np.clip(level(beat_b) - level(beat_a), -LEVEL_BY, LEVEL_BY))
     beat_a = beat_a * 10 ** (np.interp(t, d.at([max(0, first - 2), first]), [0, up]) / 20)[:, None].astype(
         np.float32)
     ducked = 1 - 0.55 * his * (t > edges[0])[:, None]
