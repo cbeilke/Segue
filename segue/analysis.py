@@ -21,6 +21,7 @@ from .settings import DATA
 
 log = logging.getLogger("segue")
 STEM_URL = "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th"
+NOISE = 0.42  # flatness of a spectrum from which on it is noise and not music
 
 
 def level_db(x, win=0.01):
@@ -157,6 +158,29 @@ def solid_end(x, below=7):
     lv = 10 * np.log10(p + 1e-12)
     ref = np.percentile(lv[:len(lv) * 2 // 3], 60)
     return min(len(x) / SR, (np.flatnonzero(lv >= ref - below)[-1] + 1) * 0.1)
+
+
+def applause(x, least=3.0):
+    """Second of x from which on there is only noise up to its end, as when a hall claps, or None. Music has clear
+    tones between 400 and 6000 Hz: the flatness of its spectrum stayed below 0.35 in real songs, and noise has 0.56."""
+    if len(x) < (least + 2) * SR:
+        return None
+    f, _, z = stft(x.mean(1), SR, nperseg=2048, noverlap=1024)
+    power, whole = np.abs(z[(f > 400) & (f < 6000)]) ** 2 + 1e-14, (np.abs(z) ** 2).sum(0) + 1e-9
+    share = power.sum(0) / whole  # a deep bass alone has nothing there but what is left of rounding
+    flat = np.exp(np.log(power).mean(0)) / power.mean(0)
+    k = SR // 2048  # half a second
+    n = len(flat) // k
+    flat = np.median(flat[:n * k].reshape(n, k), 1)
+    loud = 10 * np.log10(whole[:n * k].reshape(n, k).mean(1))
+    claps = (flat > NOISE) & (np.median(share[:n * k].reshape(n, k), 1) > 0.2) & (loud > loud.max() - 45)
+    noise = claps | (loud < loud.max() - 45)  # the silence after it does not count against it
+    first = n
+    while first and noise[max(0, first - 3):first].any():  # a whistle or a shout is part of it
+        first -= 1
+    first += int(np.argmax(noise[first:])) if first < n else 0
+    heard = claps[first:].sum() * k * 1024 / SR
+    return first * k * 1024 / SR if heard >= least else None
 
 
 # --- beats ---------------------------------------------------------------------------------------
@@ -597,6 +621,15 @@ class Listener:
                 log.warning("beat model failed on this passage: %s", e)
         grid = dsp_beats(x)
         return refine_phase(x, grid) if grid else None
+
+    def pulses(self, x):
+        """The beats heard in x by itself, in seconds, without making them even. None without the beat model."""
+        if self.beat_model is None:
+            return None
+        try:
+            return np.asarray(self.beat_model(x.mean(1), SR)[0], float)
+        except Exception as e:
+            log.warning("beat model failed on the end of a song: %s", e)
 
     def stems(self, x, model=None):
         """Split into {"drums", "bass", "vocals", "other"}, which sum exactly to x."""

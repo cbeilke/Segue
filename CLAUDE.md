@@ -2,7 +2,7 @@
 
 Segue gives music apps on Windows what AutoMix does for Apple Music on the iPhone. It captures any app
 through VB-CABLE, stays about a minute ahead of the listener, and mixes each song into the next
-with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.06 (alpha 34)**, built on
+with DJ-style effects. Python, PyTorch, tkinter. Current version: **a1.07 (alpha 35)**, built on
 2026-12-28. `README.md` describes what it does for the listener.
 
 Up to a0.4, development happened in a Linux cloud container without Windows, a graphics card, Apple
@@ -68,7 +68,7 @@ Set up once. The first line is the installed app's folder, which includes uv:
 Then:
 
     .venv\Scripts\python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-    .venv\Scripts\python -m pytest -q -n 4 tests                  # 1108 tests, about 12 minutes with 10 workers in 40 parts
+    .venv\Scripts\python -m pytest -q -n 4 tests                  # 1140 tests, about 12 minutes with 10 workers in 40 parts
     .venv\Scripts\python tools\render.py --demo                   # styles that suit two synthetic songs, to renders\*.wav
     .venv\Scripts\python tools\render.py "one.mp3" "two.flac"     # the same for real songs
     .venv\Scripts\python Segue.pyw check                          # tests cable, media session, AI
@@ -101,7 +101,7 @@ For a new version: change `segue/__init__.py`, the title, file names and Version
 Edge: `msedge --headless=new --no-pdf-header-footer --print-to-pdf=...`. Run the tests, build, and
 install the Patch over the previous version. Then publish on GitHub, or the updater will not find it:
 
-    gh release create a1.06 dist/Segue-a1.06-Setup.exe dist/Segue-a1.06-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.06 (alpha 34)"
+    gh release create a1.07 dist/Segue-a1.07-Setup.exe dist/Segue-a1.07-Patch.exe "docs/How to use Segue.pdf" --title "Segue a1.07 (alpha 35)"
 
 The tag must be the bare version and the Patch must keep its file name: `segue/update.py` skips
 releases that differ. It compares the download with the SHA-256 that GitHub reports. That catches a
@@ -332,6 +332,23 @@ Ideas that explain most of the code:
   a point. The same goes when the melody is looped, because `_bed` then found no steady beat, as in that mix. A chop also needs both beats within `MATCH` dB in the bars that it cuts. On 32 real pairs old beats were at most 13 dB down
   (one at 19 without a loop) and endings without one 35 or more. That mix itself was not replayed. The log says
   "no beat left in the old song".
+- **Endings that keep no time** (`Pair._listen_to_the_end`, `analysis.applause`, `Pair.keeps_time`, since a1.07): in one playlist
+  "Take Five" ended on applause and a part swap "just kept playing distorted applause well into the intro", and the free piano at the end of
+  "Bohemian Rhapsody" "sounded like a horror movie" under a low-pass dive. The grid is laid over the whole passage, and the beat model goes on
+  counting through applause, so both were looped and stretched like a beat. Now noise at the end is told by the flatness of its spectrum (`NOISE`;
+  at most 0.35 in the last seconds of 32 real songs, 0.5 and more in made-up applause), and the last `FREE` seconds are heard once more by themselves: with fewer than
+  80% of those beats on the grid, and too few of them, nothing is laid over (31 of 32 made-up free pianos, one of 32 real endings). What
+  comes after the music is kept out of overlaps (`music_only`), which costs its length in head start.
+- **Songs that die away** (`Pair.entries`, `DYING`, `UNDER`, since a1.07): "it just kinda ended leaving mostly dead air". That was the other side of
+  `LEFT_OUT`: endings are heard in full, also when that is 10 s of next to nothing. Now the new song comes in where the old one is 10 dB down, and the rest
+  goes on under it for up to 5.6 s without its bass. Wind-up, backspin, tape stop and loop build are left out there. Without a beat in
+  common only, and not while the head start is `short`. Made-up fade behind a real song: 9.5 s of near silence before, none after.
+- **Freeze** (since a1.07): "sounded like one song ended and another began". It held the last 0.4 s, which is often only what rings on after
+  the end: 23 to 55 dB below the song in 9 of 10 real songs cut dead. Now it holds the last piece that sounds all the way through, 5 dB below the song, and
+  declines if there is none within `FAINT` dB.
+- **Voices that never pause** (`Desk.singers`, `PAUSE`, since a1.07): of a riser "it cut the vocals of the first song abruptly and too soon". The voice
+  went within 0.2 s at the softest beat, pause or not, and with a loop of the old beat it could even be booked to sing on past the bar at which everything of the
+  old song stops. Now it stops at its last pause, or fades over a bar or so. All of this was measured, not heard yet.
 - **Chords that clash** (`Desk.clash`): B's chords wait until A's are gone. With much head start A used to
   play as recorded for the whole overlap, so the styles in `WAITING` kept B silent until bar 18 of 24 and
   its first 31 s were lost; the listener called one of those "a bad mix". Since a0.23 A plays to its end, B

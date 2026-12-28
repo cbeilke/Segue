@@ -1,4 +1,4 @@
-# Segue a1.06 (alpha 34)
+# Segue a1.07 (alpha 35)
 
 ## The two-minute pitch
 
@@ -42,7 +42,7 @@ settings, and what to do when something does not work.
 
 ## Set up (once)
 
-1. Download **Segue-a1.06-Setup.exe** from
+1. Download **Segue-a1.07-Setup.exe** from
    [Releases](https://github.com/cbeilke/Segue/releases) and run it. It needs no administrator
    rights. Windows may say it does not recognise the app, because the installer is not signed:
    choose *More info*, then *Run anyway*.
@@ -63,7 +63,7 @@ folder. Your settings carry over. Do not run the old Uninstall.bat: it would del
 - **Update**: in Segue, open Settings and choose *Check for Updates*. If there is a newer version,
   *Update Now* downloads it from GitHub, closes Segue, installs it and opens Segue again. Your
   settings are kept. If new packages cannot be downloaded, the old version stays.
-- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.06-Patch.exe** from
+- **From a0.3 or a0.4**, which have no such button: close Segue and run **Segue-a1.07-Patch.exe** from
   [Releases](https://github.com/cbeilke/Segue/releases). It is small, and only works where Segue is
   installed.
 - **Remove**: Windows Settings > Apps > Installed apps > Segue > Uninstall. Then set the music
@@ -210,6 +210,10 @@ Log: `%APPDATA%\Segue\segue.log`
 
 ## Versions
 
+- **a1.07**: better changes from songs that end in an unusual way. Applause after a song, or an ending that is played freely
+  without a steady beat, is no longer looped or stretched under the next song. When a song fades out for a long time, the next one
+  comes in while there is still something to hear, instead of after a stretch of near silence. *Freeze* now holds a chord that
+  you can hear; it often held the faint rest after the last note. A voice that never pauses fades out instead of being cut off.
 - **a1.06**: *Beat Chop* needs a real beat in both songs, about equally strong. Before, it could cut back and forth between a
   big bass and next to nothing, when the old song's beat was already over. *Bass Swap* and *Breakdown* need an old beat
   too, and *Loop Build*, *Riser*, *Backspin*, *Gate*, *Half-Time*, *Telephone* and *Scratch* now give way to other
